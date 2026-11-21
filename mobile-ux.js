@@ -134,29 +134,52 @@
     }
   }
 
-  /* ---------- Téléchargement : navigateur (fetch + Blob) ou application Android (DownloadManager) ---------- */
-  function isAndroidApp() {
-    try { return !!(window.Android && typeof window.Android.downloadFile === 'function'); } catch (e) { return false; }
+  /* ---------- Téléchargement : application Capacitor (Filesystem) ou navigateur (fetch + Blob) ---------- */
+  function isNativeApp() {
+    var C = window.Capacitor;
+    if (!C) return false;
+    if (typeof C.isNativePlatform === 'function') return C.isNativePlatform();
+    return !!C.platform && C.platform !== 'web';
+  }
+  function blobToBase64(blob) {                         // Blob -> base64 pur (sans le préfixe "data:...;base64,")
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onloadend = function () { var d = String(r.result || ''); resolve(d.slice(d.indexOf(',') + 1)); };
+      r.onerror = function () { reject(r.error || new Error('Lecture du fichier impossible')); };
+      r.readAsDataURL(blob);
+    });
   }
   window.handleDownload = async function handleDownload(url, filename) {
     if (!url) { alert("Fichier introuvable, contacte l'admin"); return; }
-    filename = filename || String(url).split('?')[0].split('/').pop() || 'cours.pdf';
-    if (isAndroidApp()) {                                   // WebView Android : pont natif
-      try { window.Android.downloadFile(String(url), String(filename)); } catch (e) { alert('Téléchargement impossible : ' + (e && e.message || e)); }
+    filename = String(filename || String(url).split('?')[0].split('/').pop() || 'cours.pdf')
+      .replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').trim() || 'cours.pdf';
+
+    if (isNativeApp()) {                                // ===== App Capacitor (Android / iOS) =====
+      try {
+        var FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+        if (!FS) throw new Error('Plugin Filesystem absent (npm install @capacitor/filesystem puis npx cap sync)');
+        var res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var data = await blobToBase64(await res.blob());
+        try { await FS.requestPermissions(); } catch (e) { /* Android 11+ : sans objet */ }
+        await FS.writeFile({ path: filename, data: data, directory: 'DOCUMENTS' });   // pas d'encoding = base64
+        alert('Fichier sauvegardé dans vos Documents !');
+      } catch (e) {                                     // écriture refusée / CORS / plugin absent : on ouvre le fichier
+        try { console.warn('[download] repli navigateur :', e && e.message || e); } catch (x) {}
+        alert("Enregistrement dans Documents impossible : le fichier va s'ouvrir dans le navigateur.");
+        window.open(url, '_blank');
+      }
       return;
     }
-    try {                                                   // Navigateur : fetch + Blob + URL.createObjectURL
-      var res = await fetch(url);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      var blob = await res.blob();
-      var href = URL.createObjectURL(blob);
+    try {                                               // ===== Navigateur : fetch + Blob + a.click() =====
+      var r2 = await fetch(url);
+      if (!r2.ok) throw new Error('HTTP ' + r2.status);
+      var href = URL.createObjectURL(await r2.blob());
       var a = document.createElement('a');
       a.href = href; a.download = filename; a.style.display = 'none';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(href); }, 4000);
-    } catch (e) {                                           // CORS / réseau : repli = ouverture directe du fichier
-      window.open(url, '_blank', 'noopener');
-    }
+    } catch (e) { window.open(url, '_blank', 'noopener'); }
   };
 
   /* ---------- Init ---------- */

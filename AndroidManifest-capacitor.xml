@@ -1,0 +1,5 @@
+<!-- android/app/src/main/AndroidManifest.xml
+     À ajouter à côté de <uses-permission android:name="android.permission.INTERNET" /> (déjà présente),
+     à l'intérieur de <manifest>, avant <application>. -->
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
