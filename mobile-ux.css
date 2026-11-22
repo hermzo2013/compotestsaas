@@ -28,7 +28,10 @@ body{color:var(--rv-ink)}
 @media(min-width:600px){.hide-mobile{display:inline}}
 
 /* ---------- 2. HEADER : une seule barre ---------- */
-header{flex-wrap:nowrap;box-sizing:border-box;height:56px;min-height:56px;padding:8px 14px;position:sticky;top:0;z-index:900;align-items:center}
+/* Android 15+ / iPhone : le contenu passe sous la barre d'état → l'en-tête absorbe la zone (env = 0 sur ordinateur) */
+body{padding-top:0 !important}
+header{flex-wrap:nowrap;box-sizing:border-box;height:calc(56px + env(safe-area-inset-top,0px));min-height:calc(56px + env(safe-area-inset-top,0px));padding:calc(8px + env(safe-area-inset-top,0px)) 14px 8px;position:sticky;top:0;z-index:900;align-items:center}
+.exam-header{padding-top:calc(15px + env(safe-area-inset-top,0px))}
 header .brand{display:flex;align-items:center}
 header .brand img{height:24px;width:auto;display:block}
 .header-actions{flex-wrap:nowrap;gap:6px;margin-left:auto}

@@ -28,6 +28,8 @@
     if (navigator.standalone === true) return true;   // iOS
     // App Android (WebView) : l'APK définit ce user-agent ou injecte window.__REVISIO_APP__
     if (window.__REVISIO_APP__ === true) return true;
+    // Application Capacitor (Révisio chargé dans l'APK) : le bandeau « Télécharger la version Android » n'a pas lieu d'être
+    try { if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) return true; } catch (e) {}
     if (/RevisioAndroid/i.test(navigator.userAgent)) return true;
     return false;
   }

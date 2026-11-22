@@ -154,24 +154,41 @@
     filename = String(filename || String(url).split('?')[0].split('/').pop() || 'cours.pdf')
       .replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').trim() || 'cours.pdf';
 
-    if (isNativeApp()) {                                // ===== App Capacitor (Android / iOS) =====
+    // 1) Application emballée par Median / GoNative : téléchargement géré par l'appli
+    if (/median|gonative/i.test(navigator.userAgent || '')) {
       try {
-        var FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
-        if (!FS) throw new Error('Plugin Filesystem absent (npm install @capacitor/filesystem puis npx cap sync)');
+        if (window.median && window.median.share && typeof window.median.share.downloadFile === 'function') {
+          window.median.share.downloadFile({ url: String(url), filename: filename, open: true });
+        } else { window.location.href = url; }
+      } catch (e) { window.location.href = url; }
+      return;
+    }
+    // 2) Application Android avec pont natif (DownloadManager) : window.Android.downloadFile
+    try {
+      if (window.Android && typeof window.Android.downloadFile === 'function') { window.Android.downloadFile(String(url), filename); return; }
+    } catch (e) { alert('Téléchargement impossible : ' + (e && e.message || e)); return; }
+    // 3) Application Capacitor avec plugin Filesystem
+    if (isNativeApp()) {
+      var FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+      if (!FS) {   // APK sans support de téléchargement : on n'ouvre rien (la WebView resterait bloquée sur le fichier)
+        alert("Le téléchargement n'est pas disponible dans cette version de l'application. Installe la dernière version, ou ouvre Révisio dans ton navigateur.");
+        return;
+      }
+      try {
         var res = await fetch(url);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var data = await blobToBase64(await res.blob());
         try { await FS.requestPermissions(); } catch (e) { /* Android 11+ : sans objet */ }
         await FS.writeFile({ path: filename, data: data, directory: 'DOCUMENTS' });   // pas d'encoding = base64
         alert('Fichier sauvegardé dans vos Documents !');
-      } catch (e) {                                     // écriture refusée / CORS / plugin absent : on ouvre le fichier
-        try { console.warn('[download] repli navigateur :', e && e.message || e); } catch (x) {}
-        alert("Enregistrement dans Documents impossible : le fichier va s'ouvrir dans le navigateur.");
-        window.open(url, '_blank');
+      } catch (e) {
+        try { console.warn('[download]', e && e.message || e); } catch (x) {}
+        alert("Enregistrement impossible : " + (e && e.message || e));
       }
       return;
     }
-    try {                                               // ===== Navigateur : fetch + Blob + a.click() =====
+    // 4) Navigateur : fetch + Blob + a.click()
+    try {
       var r2 = await fetch(url);
       if (!r2.ok) throw new Error('HTTP ' + r2.status);
       var href = URL.createObjectURL(await r2.blob());
