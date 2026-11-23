@@ -212,7 +212,7 @@ const PUBLIC_FILES = new Set([
   'favicon.png', 'favicon.ico', 'site.png', 'og-image.png', 'Revisio.apk',
   'a11y.js', 'admin-extras.js', 'community-voice.js', 'consent.js', 'dark-mode.js', 'download-android.js',
   'global-search.js', 'pdf-export.js', 'progress.js', 'push-client.js', 'question-comments.js',
-  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'pagination.js'
+  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'pagination.js''table-quiz.js', 'html-quiz-parser.js'
 ]);
 const PUBLIC_DIRS = ['icons/', 'public/'];
 function isPublicAsset(reqPath) {
