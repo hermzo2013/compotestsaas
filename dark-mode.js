@@ -1,90 +1,46 @@
 /* ============================================================================
-   dark-mode.js — Mode sombre persistant pour Révisio
+   dark-mode.js — Mode sombre / jour de Révisio (v2, compatible)
    ----------------------------------------------------------------------------
-   Ce module est chargé À LA DEMANDE (import dynamique) par index.html.
-   Il expose UNIQUEMENT window.DarkMode avec :
-     - init()    : applique le thème sauvegardé (appelé très tôt dans index.html)
-     - toggle()  : bascule clair ↔ sombre
-     - enable()  : force le mode sombre
-     - disable() : force le mode clair
-     - isDark()  : renvoie true si sombre
-   Persistance : localStorage['revisio_theme'] = 'dark' | 'light'
-   Application : classe .dark sur <html> (permet le CSS [data-theme] ou .dark)
-   ============================================================================ */
+   Depuis cette version, la logique du thème est définie EN LIGNE dans index.html
+   (<head>) : elle ne dépend plus d'un import dynamique qui pouvait échouer
+   (hors ligne, cache du service worker, réseau instable) et faire « planter »
+   le bouton. Ce fichier reste fourni pour compatibilité : il ne fait QUE définir
+   window.DarkMode si index.html ne l'a pas déjà fait.
 
+   API : init() · toggle() · enable() · disable() · isDark()
+   Persistance : localStorage['revisio_theme'] = 'dark' | 'light'
+   Sans choix explicite, on suit le thème du téléphone / de l'ordinateur.
+   ============================================================================ */
 (function () {
   'use strict';
+  if (window.DarkMode) return;
 
-  const STORAGE_KEY = 'revisio_theme';
-  const DARK_CLASS = 'dark';
-  const ROOT = document.documentElement;
-
-  // Lit le thème sauvegardé, en tenant compte de la préférence système si aucun choix explicite
-  function readSaved() {
-    try {
-      const v = localStorage.getItem(STORAGE_KEY);
-      if (v === 'dark' || v === 'light') return v;
-    } catch (e) { /* localStorage indisponible */ }
-    // Pas de choix explicite : on suit la préférence système
-    return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-  }
-
-  // Applique un thème (sans sauvegarder)
-  function applyTheme(theme) {
-    if (theme === 'dark') ROOT.classList.add(DARK_CLASS);
-    else ROOT.classList.remove(DARK_CLASS);
-    // Met à jour la meta theme-color (barre système sur mobile)
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0F172A' : '#064E3B');
-    // Met à jour le libellé du bouton si présent
-    const btn = document.getElementById('darkModeBtn');
-    if (btn) {
-      btn.textContent = theme === 'dark' ? '☀️' : '🌙';
-      btn.setAttribute('aria-label', theme === 'dark' ? 'Désactiver le mode sombre' : 'Activer le mode sombre');
-      btn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+  var KEY = 'revisio_theme', root = document.documentElement;
+  function saved() { try { var v = localStorage.getItem(KEY); if (v === 'dark' || v === 'light') return v; } catch (e) {} return null; }
+  function system() { try { return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; } catch (e) { return 'light'; } }
+  function current() { return saved() || system(); }
+  function apply(t) {
+    var dark = (t === 'dark');
+    root.classList.toggle('dark', dark);
+    root.setAttribute('data-theme', t);
+    root.style.colorScheme = t;
+    var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', dark ? '#0F172A' : '#064E3B');
+    var b = document.getElementById('darkModeBtn');
+    if (b) {
+      b.textContent = dark ? '☀️' : '🌙';
+      b.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      b.setAttribute('aria-label', dark ? 'Désactiver le mode sombre' : 'Activer le mode sombre');
     }
+    try { window.dispatchEvent(new CustomEvent('revisio:theme', { detail: t })); } catch (e) {}
   }
+  function set(t) { try { localStorage.setItem(KEY, t); } catch (e) {} apply(t); }
 
-  // Sauvegarde un thème
-  function saveTheme(theme) {
-    try { localStorage.setItem(STORAGE_KEY, theme); } catch (e) {}
-  }
-
-  // API publique
-  const DarkMode = {
-    init() {
-      applyTheme(readSaved());
-    },
-    enable() {
-      saveTheme('dark');
-      applyTheme('dark');
-    },
-    disable() {
-      saveTheme('light');
-      applyTheme('light');
-    },
-    toggle() {
-      const isDark = ROOT.classList.contains(DARK_CLASS);
-      if (isDark) this.disable(); else this.enable();
-    },
-    isDark() {
-      return ROOT.classList.contains(DARK_CLASS);
-    }
+  window.DarkMode = {
+    init: function () { apply(current()); },
+    enable: function () { set('dark'); },
+    disable: function () { set('light'); },
+    toggle: function () { set(root.classList.contains('dark') ? 'light' : 'dark'); },
+    isDark: function () { return root.classList.contains('dark'); }
   };
-
-  window.DarkMode = DarkMode;
-
-  // Écoute les changements de préférence système UNIQUEMENT si l'utilisateur n'a pas choisi explicitement
-  if (window.matchMedia) {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = (e) => {
-      let hasExplicit = false;
-      try { hasExplicit = localStorage.getItem(STORAGE_KEY) === 'dark' || localStorage.getItem(STORAGE_KEY) === 'light'; } catch (err) {}
-      if (!hasExplicit) applyTheme(e.matches ? 'dark' : 'light');
-    };
-    if (mq.addEventListener) mq.addEventListener('change', onChange);
-    else if (mq.addListener) mq.addListener(onChange);
-  }
-
-  console.log('[DarkMode] module chargé');
+  apply(current());
 })();

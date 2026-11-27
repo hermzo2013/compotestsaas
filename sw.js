@@ -8,7 +8,7 @@
    - Ne touche JAMAIS aux appels /api/*, à Supabase, ni aux requêtes non-GET
    ===================================================================== */
 
-const APP_VERSION = 'revisio-v6';          // ← à incrémenter pour forcer la purge des anciens caches
+const APP_VERSION = 'revisio-v7';          // ← à incrémenter pour forcer la purge des anciens caches
 const SHELL_CACHE = `${APP_VERSION}-shell`;
 const CDN_CACHE   = `${APP_VERSION}-cdn`;
 const DATA_CACHE  = `${APP_VERSION}-data`;   // dernières listes de quiz (consultables hors ligne)
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   '/',
   '/offline.html',
   '/manifest.json',
+  '/quiz-player.js',
   '/favicon.png',
   '/site.png',
   '/icons/icon-192.png',

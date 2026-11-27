@@ -27,7 +27,35 @@
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#064E3B">
 <script>
-(function(){try{var t=localStorage.getItem('revisio_theme');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark');}}catch(e){}})();
+/* ===== Thème clair / sombre — défini ICI, en ligne : fonctionne hors ligne et avant le 1er affichage (pas de clignotement).
+   Règle : un choix explicite (bouton 🌙/☀️) est mémorisé et prioritaire ; sans choix, on suit le thème du téléphone. ===== */
+(function(){
+  var KEY='revisio_theme', root=document.documentElement;
+  function saved(){ try{ var v=localStorage.getItem(KEY); if(v==='dark'||v==='light') return v; }catch(e){} return null; }
+  function system(){ try{ return (window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'; }catch(e){ return 'light'; } }
+  function current(){ return saved()||system(); }
+  function apply(t){
+    var dark=(t==='dark');
+    root.classList.toggle('dark',dark);
+    root.setAttribute('data-theme',t);
+    root.style.colorScheme=t;
+    var m=document.querySelector('meta[name="theme-color"]'); if(m) m.setAttribute('content',dark?'#0F172A':'#064E3B');
+    var b=document.getElementById('darkModeBtn');
+    if(b){ b.textContent=dark?'☀️':'🌙'; b.setAttribute('aria-pressed',dark?'true':'false'); b.setAttribute('aria-label',dark?'Désactiver le mode sombre':'Activer le mode sombre'); }
+    try{ window.dispatchEvent(new CustomEvent('revisio:theme',{detail:t})); }catch(e){}
+  }
+  function set(t){ try{ localStorage.setItem(KEY,t); }catch(e){} apply(t); }
+  window.DarkMode={
+    init:function(){ apply(current()); },
+    enable:function(){ set('dark'); },
+    disable:function(){ set('light'); },
+    toggle:function(){ set(root.classList.contains('dark')?'light':'dark'); },
+    isDark:function(){ return root.classList.contains('dark'); }
+  };
+  apply(current());
+  try{ var mq=window.matchMedia('(prefers-color-scheme: dark)'); var on=function(e){ if(!saved()) apply(e.matches?'dark':'light'); }; if(mq.addEventListener) mq.addEventListener('change',on); else if(mq.addListener) mq.addListener(on); }catch(e){}
+  window.addEventListener('storage',function(e){ if(e.key===KEY) apply(current()); });   // 2 onglets ouverts : le thème reste synchronisé
+})();
 </script>
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1112,6 +1140,41 @@ html.dark .ai-key-form,html.dark .ai-quota-card{background:#0F172A;border-color:
 html.dark #apkBanner{background:linear-gradient(135deg,#064E3B,#065F46);border-color:#334155}
 html.dark .help-field input,html.dark .help-field textarea{background:#0F172A;border-color:#334155;color:var(--ink)}
 html,body,.panel,.history-item,.course-item,.exam-card,input,textarea,select,button{transition:background-color .2s,color .2s,border-color .2s}
+/* 🌙 COMPLÉMENTS MODE SOMBRE (audit : éléments à fond clair codé en dur qui devenaient illisibles) */
+html.dark button.secondary:hover{background:#065F46}
+html.dark button.ghost:hover{background:#334155}
+html.dark button.danger:hover{background:#991B1B}
+/* surfaces */
+html.dark #libraryActionBar,html.dark .course-accordion,html.dark .edit-opt,html.dark .edit-q-input,html.dark .edit-opt-text,html.dark .edit-course-field input[type="text"],html.dark .edit-course-field input[type="url"],html.dark .edit-course-field select,html.dark .voice-recorder button,html.dark .voice-preview button,html.dark .ai-routing-table select,html.dark .admin-msg-table tr.read td,html.dark .mode-modal-actions,html.dark .search-bar input:focus,html.dark .auth-input-group input:focus,html.dark .auth-input-group select:focus,html.dark .help-modal-header button:hover,html.dark .apk-info-header button:hover{background:#1E293B;color:var(--ink);border-color:#334155}
+html.dark .course-accordion summary,html.dark .edit-q-block,html.dark .edit-course-current-file,html.dark .ai-provider-card.is-disabled,html.dark .ai-routing-table th,html.dark .chat-attach-preview,html.dark .exam-explain{background:#0F172A;color:var(--ink);border-color:#334155}
+html.dark .exam-explain{color:#CBD5E1}
+html.dark .ai-provider-meta code{background:#0F172A;color:var(--ink)}
+html.dark .auth-btn-ghost:hover{background:#1E293B;color:var(--lav-1)}
+/* vert (succès / actions douces) */
+html.dark #libraryActionBar .btn-move,html.dark .course-toolbar button.btn-move,html.dark .chat-attachment a,html.dark .edit-add-opt,html.dark .admin-msg-actions button.btn-mark-read,html.dark .ai-provider-actions .btn-configure,html.dark .ai-provider-actions .btn-toggle-off,html.dark .ai-routing-table .btn-save-routing,html.dark .chat-msg.is-mine,html.dark .voice-preview,html.dark .chat-audio-player,html.dark .ai-provider-card.is-connected,html.dark .edit-opt.is-correct,html.dark .exam-result-box,html.dark .level-badge,html.dark .edit-q-type,html.dark .exam-type-tag,html.dark .exam-type-tag.badge-qcm-unique,html.dark .course-accordion .course-count,html.dark .admin-msg-badge.read,html.dark .ai-provider-status.status-connected,html.dark .progress-badge.strong,html.dark .validate-btn{background:#064E3B;color:#A7F3D0;border-color:#065F46}
+html.dark .validate-btn{background:#064E3B!important;color:#A7F3D0!important}
+html.dark .validate-btn:hover{background:#065F46!important}
+html.dark #libraryActionBar .btn-move:hover:not(:disabled),html.dark .course-toolbar button.btn-move:hover:not(:disabled),html.dark .chat-attachment a:hover,html.dark .edit-add-opt:hover,html.dark .admin-msg-actions button.btn-mark-read:hover,html.dark .ai-provider-actions .btn-configure:hover:not(:disabled),html.dark .ai-routing-table .btn-save-routing:hover,html.dark .chat-msg-actions button:hover,html.dark .chat-attach-btn:hover,html.dark .chat-mic-btn:hover,html.dark .edit-opt:hover,html.dark .course-accordion summary:hover{background:#065F46;color:#D1FAE5}
+/* rouge (danger / erreurs) */
+html.dark #libraryActionBar .btn-delete,html.dark .course-toolbar button.btn-delete,html.dark .chat-msg-actions button.del,html.dark .voice-recorder,html.dark .voice-preview .voice-del,html.dark .edit-opt-del,html.dark .admin-msg-actions button.btn-del-msg,html.dark .ai-provider-card.is-error,html.dark .ai-provider-actions .btn-danger,html.dark .ai-quota-card button,html.dark .ai-provider-status.status-auth_error,html.dark .progress-badge.weak,html.dark .exam-result-box.wrong{background:#450A0A;color:#FCA5A5;border-color:#7F1D1D}
+html.dark #libraryActionBar .btn-delete:hover:not(:disabled),html.dark .course-toolbar button.btn-delete:hover:not(:disabled),html.dark .chat-msg-actions button.del:hover,html.dark .voice-preview .voice-del:hover,html.dark .edit-opt-del:hover,html.dark .admin-msg-actions button.btn-del-msg:hover,html.dark .ai-provider-actions .btn-danger:hover:not(:disabled),html.dark .ai-quota-card button:hover{background:#7F1D1D;color:#FEE2E2}
+html.dark .voice-rec-bar{background:#7F1D1D}
+/* ambre (avertissements / indices) */
+html.dark .course-toolbar,html.dark .course-item-actions .btn-edit-course,html.dark .community-replying-to,html.dark .hint-btn,html.dark .hint-box,html.dark .apk-info-warning,html.dark .admin-msg-table tr.unread td,html.dark .ai-provider-actions .btn-primary,html.dark .ai-provider-actions .btn-toggle-on,html.dark .badge-admin,html.dark .admin-msg-badge.unread,html.dark .ai-provider-status.status-configured,html.dark .progress-badge.ok,html.dark .exam-type-tag.badge-qcm-multiple{background:#422006;color:#FDE68A;border-color:#92400E}
+html.dark .ai-provider-actions .btn-primary.is-active{background:#F59E0B;color:#fff;border-color:#F59E0B}
+html.dark .course-item-actions .btn-edit-course:hover,html.dark .hint-btn:hover{background:#78350F;color:#FEF3C7}
+html.dark .ai-provider-status.status-quota_exceeded{background:#431407;color:#FDBA74}
+/* bleu (infos) / violet (QPQ, QCD) / gris (neutre) */
+html.dark .instant-badge,html.dark .admin-msg-actions a.btn-reply,html.dark .ai-provider-actions .btn-test{background:#0C4A6E;color:#BAE6FD;border-color:#075985}
+html.dark .qpq-notice,html.dark .exam-type-tag.badge-qcd{background:#2E1065;color:#DDD6FE;border-color:#5B21B6}
+html.dark .exam-type-tag.badge-short,html.dark .ai-provider-status.status-not_configured,html.dark .ai-provider-status.status-disabled,html.dark .btn-home,html.dark .ai-key-form .ai-form-actions .btn-cancel,html.dark .apk-info-footer .btn-cancel{background:#334155;color:#E2E8F0;border-color:#475569}
+html.dark .apk-info-footer .btn-cancel:hover{background:#475569}
+/* ancien joueur (mode QPQ / réponses courtes / tableaux) : états des cartes de réponse */
+html.dark .exam-opt:hover{background:#064E3B!important;border-color:#34D399!important}
+html.dark .exam-opt.correct,html.dark .exam-opt.locked.correct:hover,html.dark .exam-opt.locked.selected:hover{background:#064E3B!important;border-color:#34D399!important}
+html.dark .exam-opt.wrong,html.dark .exam-opt.locked.wrong:hover{background:#450A0A!important;border-color:#F87171!important}
+html.dark .exam-opt.locked:hover{background:#0F172A!important;border-color:#334155!important}
+html.dark .exam-result-box{color:var(--ink)}
 
 /* 📊 PROGRESSION */
 .progress-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
@@ -2304,13 +2367,12 @@ window.loadModule = loadModule;
     btn.setAttribute('aria-label', isDark ? 'Désactiver le mode sombre' : 'Activer le mode sombre');
   };
   sync();
-  btn.addEventListener('click', async () => {
-    try {
-      if (!window.DarkMode) await import('/dark-mode.js');
-      window.DarkMode.toggle();
-      sync();
-    } catch (e) { console.error('[DarkMode]', e); }
+  btn.addEventListener('click', () => {
+    try { window.DarkMode.toggle(); }
+    catch (e) { console.error('[DarkMode]', e); document.documentElement.classList.toggle('dark'); }   // repli : la bascule ne « plante » jamais
+    sync();
   });
+  window.addEventListener('revisio:theme', sync);
 })();
 
 /* ===== Recherche globale ===== */
@@ -5006,7 +5068,64 @@ $('extractTestBtn').addEventListener('click', async () => {
 // ==========================================
 // 📝 EXAMEN
 // ==========================================
+/* ===== Nouveau joueur de quiz : /quiz-player.js (chargé à la demande) =====
+   Il remplace l'affichage de l'ancien joueur pour les quiz 100 % choix (qcm / vrai-faux / multiple).
+   L'ancien joueur (startExamLegacy) reste utilisé pour : mode QPQ, réponses courtes, tableaux à remplir,
+   et en secours si le module ne se charge pas (hors ligne, etc.). */
+function canUseQuizPlayer(quiz, options) {
+  if (!quiz || !Array.isArray(quiz.questions) || !quiz.questions.length) return false;
+  if ((options && options.qpq) || quiz.display_mode === 'QPQ') return false;
+  return quiz.questions.every(q => q && q.type !== 'table' && q.type !== 'short' && Array.isArray(q.options) && q.options.length >= 2);
+}
+
+function applyLegacyResume(state) {
+  if (!state || !examState) return;
+  examState.answers = state.answers;
+  examState.locked = state.locked;
+  examState.currentIndex = state.currentIndex;
+  examState.blockIndex = state.blockIndex || 0;
+  examState.blockTimeLeft = state.blockTimeLeft || 0;
+  examState.globalTimeLeft = state.globalTimeLeft || 0;
+  renderExamQuestion();
+}
+
+async function onQuizPlayerFinished(p) {
+  if (p.quizId && window.ResumeQuiz) window.ResumeQuiz.clear(p.quizId);
+  window.lastQuizResult = p;   // ta réponse / bonne réponse / réussi-raté / explication, question par question
+  try { localStorage.setItem('revisio_last_quiz_result', JSON.stringify(p)); } catch (e) {}
+  await saveHistory({ title: p.title, date: p.date, score: p.scoreSur20 });   // historique existant, inchangé
+  try { if (window.PushUI) window.PushUI.onQuizCompleted(); } catch (e) {}
+  return true;
+}
+
+function launchQuizPlayer(quiz, options) {
+  buildWatermark();
+  loadModule('quiz-player', 'QuizPlayer', '1.0.0').then((QP) => {
+    if (!QP || !QP.canPlay(quiz)) throw new Error('quiz non pris en charge par le nouveau joueur');
+    QP.start({
+      quiz,
+      mode: options.mode,
+      timeLimitSeconds: options.timeLimitSeconds,
+      resume: options.resume,
+      onFinish: onQuizPlayerFinished,
+      onSave: (snap) => { if (window.ResumeQuiz) window.ResumeQuiz.save(snap); },
+      onClose: () => { document.body.style.overflow = 'auto'; }
+    });
+  }).catch((err) => {
+    console.warn('[QuizPlayer] repli sur l\u2019ancien joueur :', err);
+    startExamLegacy(quiz, options);
+    if (options.resume) applyLegacyResume(options.resume);
+  });
+}
+
+/** Point d'entrée inchangé pour le reste de l'app (Lancer, pop-up de mode, reprise). Renvoie true si le nouveau joueur prend la main. */
 function startExam(quiz, options = { mode: 'training' }) {
+  if (canUseQuizPlayer(quiz, options)) { launchQuizPlayer(quiz, options); return true; }
+  startExamLegacy(quiz, options);
+  return false;
+}
+
+function startExamLegacy(quiz, options = { mode: 'training' }) {
   const questions = (quiz.questions || []).map(q => QuizCore.normalizeQuestion(q));
 
   let blocks = null;
@@ -5304,14 +5423,9 @@ window.openResumeQuiz = async function (state) {
     display_mode: state.qpq ? 'QPQ' : 'NORMAL',
     seconds_per_question: 60
   };
-  startExam(quiz, { mode: state.mode === 'exam' ? 'exam' : 'training', timeLimitSeconds: state.timeLeft });
-  examState.answers = state.answers;
-  examState.locked = state.locked;
-  examState.currentIndex = state.currentIndex;
-  examState.blockIndex = state.blockIndex || 0;
-  examState.blockTimeLeft = state.blockTimeLeft || 0;
-  examState.globalTimeLeft = state.globalTimeLeft || 0;
-  renderExamQuestion();
+  const used = startExam(quiz, { mode: state.mode === 'exam' ? 'exam' : 'training', timeLimitSeconds: state.timeLeft, resume: state });
+  if (used) return;   // le nouveau joueur restaure lui-même la progression
+  applyLegacyResume(state);
 };
 
 function mountTableQuestion(i) {

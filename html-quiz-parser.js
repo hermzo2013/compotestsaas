@@ -907,6 +907,12 @@
         var adapted = it.ready ? { raw: null, meta: null } : adaptQuestionFormat(it.raw);   // identité pour l'ancien format
         var r = it.ready ? { question: it.ready, warnings: it.warnings || [] } : normalizeQuestion(adapted.raw, it.n, opt);
         if (r.question && adapted.meta) r.question.meta = adapted.meta;          // cat / os / theme conservés pour un affichage futur
+        if (r.question && !it.ready && it.raw && typeof it.raw === 'object' && !Array.isArray(it.raw)) {   // « partie » et « n » (n° dans le cours) conservés pour les badges du joueur de quiz
+          var pk = indexKeys(it.raw);
+          var pv = typeof pk.partie === 'string' ? cleanText(pk.partie) : '';
+          if (pv) r.question.partie = pv;
+          if (typeof pk.n === 'number' && isFinite(pk.n) && Math.floor(pk.n) === pk.n && pk.n > 0) r.question.n = pk.n;
+        }
         if (r.warnings && r.warnings.length) result.warnings = result.warnings.concat(r.warnings);
         if (r.error) { result.errors.push(r.error); return; }
         result.questions.push(r.question);
