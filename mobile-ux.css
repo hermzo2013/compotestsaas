@@ -342,3 +342,42 @@ html.dark .rv-info-body input:disabled,html.dark .rv-info-body input[readonly]{b
 .rv-info-body button{margin-top:14px;width:100%}
 .rv-info-body #profPwdForm[hidden]{display:none}
 .rv-info-sep{border:0;border-top:1px solid var(--line);margin:18px 0 4px}
+
+/* ============================================================================
+   11. CORRECTIF MENU PROFIL (APK / mobile) + MODALE PROFIL  — ajout, rien n'est supprimé
+   ============================================================================ */
+/* (a) index.html met header{flex-direction:column} sous 600px : avec la hauteur fixe de 56px ci-dessus, l'avatar sortait de la barre. */
+header{flex-direction:row}
+.header-actions{flex-direction:row}
+/* (b) Le menu est un enfant du <header> (z-index 900 = contexte d'empilement) : son z-index:1200 ne valait donc que 900,
+       sous la barre du bas (1000) et le bouton « + » (1100). On passe le header au-dessus UNIQUEMENT menu ouvert (classe posée par mobile-ux.js). */
+html.pm-open header{z-index:1300}
+/* (c) Menu ancré à l'écran : jamais rogné par un parent, défilable si l'écran est court (long menu + barre du bas). */
+.profile-menu{position:fixed;right:14px;top:calc(env(safe-area-inset-top,0px) + 62px);max-height:calc(100vh - 62px - env(safe-area-inset-top,0px) - 96px);max-height:calc(100dvh - 62px - env(safe-area-inset-top,0px) - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.avatar-btn,#profileMenu button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* (d) La modale remplace « Mes informations » de la page Profil (la page garde « À propos ») */
+#tab-profile .rv-info{display:none}
+
+/* Modale profil + modale code admin */
+html.pf-open,html.pf-open body{overflow:hidden}
+.pf-overlay{position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:0}
+.pf-overlay[hidden]{display:none}
+.pf-box{width:100%;max-width:460px;max-height:92vh;max-height:92dvh;display:flex;flex-direction:column;background:var(--rv-card);color:var(--rv-ink);border-radius:20px 20px 0 0;box-shadow:0 -8px 32px rgba(0,0,0,.25)}
+@media(min-width:600px){.pf-overlay{align-items:center;padding:16px}.pf-box{border-radius:20px}}
+.pf-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
+.pf-head h3{margin:0;font-size:17px}
+.pf-x{min-width:44px;min-height:44px;background:transparent !important;color:var(--rv-ink) !important;border:0 !important;font-size:18px;cursor:pointer}
+.pf-body{padding:14px 16px calc(18px + env(safe-area-inset-bottom));overflow-y:auto;-webkit-overflow-scrolling:touch}
+.pf-body label{display:block;margin:12px 0 4px;font-size:13px;font-weight:700;color:var(--rv-sub)}
+.pf-body input,.pf-body select{width:100%;box-sizing:border-box;min-height:44px;font-size:16px}
+.pf-body input:disabled,.pf-body input[readonly]{background:#E5E7EB;color:#6B7280;-webkit-text-fill-color:#6B7280;cursor:not-allowed;opacity:1}
+html.dark .pf-body input:disabled,html.dark .pf-body input[readonly]{background:#334155;color:#94A3B8;-webkit-text-fill-color:#94A3B8}
+.pf-body button{width:100%;min-height:46px;margin-top:10px}
+.pf-hint{margin:10px 0 0;font-size:12.5px;color:var(--rv-sub);line-height:1.4}
+.pf-codebox{margin-top:8px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px}
+.pf-codebox[hidden],#pfSaveId[hidden],.pf-body form[hidden],#pfUnlockBtn[hidden],#pfLockHint[hidden]{display:none}
+#pfCode{letter-spacing:8px;text-align:center;font-size:22px;font-weight:800}
+.pf-sep{border:0;border-top:1px solid var(--line);margin:16px 0 4px}
+.pf-small{max-width:340px}
+.pf-code{font-size:38px;font-weight:800;letter-spacing:10px;padding:12px 0 12px 10px;margin:8px 0;border-radius:14px;background:rgba(4,120,87,.10);color:var(--rv-ink);user-select:all}
+.pf-code.pf-expired{opacity:.4;text-decoration:line-through}

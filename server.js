@@ -18,6 +18,7 @@ import {
 } from './schemas.js';
 // ← AI ENGINE : imports
 import { createAiRouter } from './routes/ai.routes.js';
+import { createProfileCodesRouter } from './routes/profile-codes.routes.js';
 import { ai } from './services/ai/index.js';
 
 const app = express();
@@ -212,7 +213,7 @@ const PUBLIC_FILES = new Set([
   'favicon.png', 'favicon.ico', 'site.png', 'og-image.png', 'Revisio.apk',
   'a11y.js', 'admin-extras.js', 'community-voice.js', 'consent.js', 'dark-mode.js', 'download-android.js',
   'global-search.js', 'pdf-export.js', 'progress.js', 'push-client.js', 'question-comments.js',
-  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js'
+  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js'
 ]);
 const PUBLIC_DIRS = ['icons/', 'public/'];
 function isPublicAsset(reqPath) {
@@ -411,6 +412,7 @@ app.use('/api/admin/users', adminUsersLimiter, adminUsersWriteLimiter);
 // ==========================================
 const aiRouter = createAiRouter({ authenticate, requireAdmin, validate, limiter });
 app.use('/api', aiRouter);
+app.use('/api', createProfileCodesRouter({ requireAdmin, supabaseAdmin, limiter }));   // codes temporaires de modification du profil
 logger.info('Révisio AI Engine monté sur /api');
 
 // ==========================================

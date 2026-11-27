@@ -1295,11 +1295,6 @@ html.dark .auth-btn,html.dark .auth-overlay{background:linear-gradient(135deg,#0
 /* Bouton communauté : remonté au-dessus du menu (ses règles d'origine sont en !important) */
 #communityWidget{bottom:calc(72px + env(safe-area-inset-bottom)) !important}
 #communityPopup{bottom:calc(142px + env(safe-area-inset-bottom)) !important;max-height:calc(100vh - 190px) !important}
-/* Bibliothèque : invitation tant qu'aucun niveau n'est cliqué (classe .lib-await retirée par le JS d'ajout) */
-#tab-library.lib-await #libraryList > *{display:none}
-#tab-library.lib-await #libraryList::before{content:"👆 Choisis un niveau (L1, L2, L3) ou clique sur Tous pour voir les exercices.";display:block;padding:22px 16px;text-align:center;font-weight:600;color:var(--muted);background:var(--input-bg);border:1px dashed var(--line);border-radius:12px}
-#tab-library.lib-await .level-filter.active{background:#F3F4F6;color:var(--muted);border-color:var(--line)}
-html.dark #tab-library.lib-await .level-filter.active{background:#1E293B;border-color:#334155}
 .search-bar input{text-overflow:ellipsis}
 @media(max-width:600px){
   #tab-library .panel{padding:16px}
@@ -1501,7 +1496,7 @@ html.dark #tab-library.lib-await .level-filter.active{background:#1E293B;border-
       </div>
     </div>
   </div>
-  <div id="tab-library" class="tab-content hide lib-await">
+  <div id="tab-library" class="tab-content hide">
     <div class="panel">
       <h1>🌍 Bibliothèque Publique</h1>
       <p style="color:var(--muted);font-size:14px">Retrouvez ici tous les exercices extraits et partagés par la communauté.</p>
@@ -3338,16 +3333,6 @@ function filterLibrary(level) {
 }
 window.filterLibrary = filterLibrary;
 
-// Bibliothèque : tant qu'aucun niveau n'est cliqué (et sans recherche), on affiche l'invitation (CSS .lib-await). AJOUT : renderLibraryList / filterLibrary restent inchangées.
-(function () {
-  const tab = $('tab-library'), search = $('quizSearch'), filters = $('libraryFilters');
-  if (!tab || !search || !filters) return;
-  let picked = false;
-  const sync = () => tab.classList.toggle('lib-await', !picked && !search.value.trim());
-  filters.addEventListener('click', (e) => { if (e.target.closest('.level-filter')) { picked = true; sync(); } });
-  search.addEventListener('input', sync);
-})();
-
 function updateLibraryActionBar() {
   const bar = $('libraryActionBar');
   const countEl = $('librarySelectedCount');
@@ -4358,8 +4343,8 @@ async function loadAdminUsers() {
     if (!data.users || data.users.length === 0) { $('adminUsersList').innerHTML = '<p style="color:var(--muted)">Aucun compte.</p>'; return; }
     const roleSelect = $('roleUserId');
     roleSelect.innerHTML = `<option value="">-- Sélectionner un utilisateur --</option>` + data.users.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.email)}) ${u.isAdmin ? '👑' : ''}</option>`).join('');
-    $('adminUsersList').innerHTML = `<table class="admin-table"><thead><tr><th>Nom</th><th>Email</th><th>Statut</th><th>Rôle</th></tr></thead><tbody>
-      ${data.users.map(u => `<tr data-search="${esc((u.name + ' ' + u.email).toLowerCase())}" data-banned="${u.banned ? 1 : 0}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.banned ? '<span style="color:var(--red)">Désactivé</span>' : '<span style="color:var(--green)">Actif</span>'}</td><td>${u.isAdmin ? '<span class="badge-admin">ADMIN</span>' : 'Utilisateur'}</td></tr>`).join('')}
+    $('adminUsersList').innerHTML = `<table class="admin-table"><thead><tr><th>Nom</th><th>Email</th><th>Statut</th><th>Rôle</th><th>Code</th></tr></thead><tbody>
+      ${data.users.map(u => `<tr data-search="${esc((u.name + ' ' + u.email).toLowerCase())}" data-banned="${u.banned ? 1 : 0}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.banned ? '<span style="color:var(--red)">Désactivé</span>' : '<span style="color:var(--green)">Actif</span>'}</td><td>${u.isAdmin ? '<span class="badge-admin">ADMIN</span>' : 'Utilisateur'}</td><td><button type="button" class="btn-icon" data-edit-code="${u.id}" data-name="${esc(u.name)}" title="Générer un code de modification (5 min)">🔑 Code</button></td></tr>`).join('')}
     </tbody></table>`;
     if (window.AdminExtras) window.AdminExtras.applyUserFilter();
     loadAdminMessages();
@@ -6160,6 +6145,7 @@ $('scoreHomeBtn').addEventListener('click', () => closeExamView());
 <script src="/download-android.js" defer></script>
 <script src="/pagination.js" defer></script>
 <script src="/mobile-ux.js" defer></script>
+<script src="/profile.js" defer></script>
 <script src="/a11y.js" defer></script>
 <script src="/consent.js" defer></script>
 </body></html>

@@ -32,6 +32,7 @@
     var m = $('profileMenu'), b = $('profileBtn');
     if (!m || !b) return;
     m.hidden = !open;
+    root.classList.toggle('pm-open', !!open);   /* header passe au-dessus de la barre du bas / du « + » tant que le menu est ouvert */
     b.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
   function initMenu() {
@@ -41,7 +42,7 @@
     m.addEventListener('click', function (e) { if (e.target.closest('button')) setTimeout(function () { setMenu(false); }, 0); });
     document.addEventListener('click', function (e) { if (!m.hidden && !e.target.closest('.profile-wrap')) setMenu(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMenu(false); });
-    var p = $('pmProfile'); if (p) p.addEventListener('click', function () { fillProfileInfo(); goTab('profile'); });
+    var p = $('pmProfile'); if (p) p.addEventListener('click', function () { if (window.RevisioProfile) { window.RevisioProfile.open(); return; } fillProfileInfo(); goTab('profile'); });
     var n = $('pmInbox'); if (n) n.addEventListener('click', function () { var bell = $('bellBtn'); if (bell) bell.click(); });
   }
   function goTab(name) { try { if (typeof activateTab === 'function') activateTab(name); window.scrollTo(0, 0); } catch (e) {} }
