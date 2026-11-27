@@ -31,6 +31,10 @@
     '<div class="pf-box" role="dialog" aria-modal="true" aria-labelledby="pfTitle">' +
     '<div class="pf-head"><h3 id="pfTitle">👤 Mon profil</h3><button type="button" class="pf-x" id="pfClose" aria-label="Fermer">✕</button></div>' +
     '<div class="pf-body">' +
+    '<div class="pf-avatar-row"><span id="pfAvatar" class="avatar-btn pf-avatar"><span id="pfAvatarInitial">?</span></span>' +
+    '<div class="pf-avatar-actions"><button type="button" class="secondary" id="pfPhotoBtn">📷 Changer ma photo</button>' +
+    '<input type="file" id="pfPhotoInput" accept="image/*" hidden></div></div>' +
+    '<div id="pfPhotoMsg" class="notice hide" role="status" aria-live="polite"></div>' +
     '<label for="pfName">Nom et prénom</label><input id="pfName" type="text" disabled readonly autocomplete="off">' +
     '<label for="pfMat">Matricule</label><input id="pfMat" type="text" disabled readonly autocomplete="off">' +
     '<div id="pfLockHint" class="pf-hint">🔒 Ces informations sont verrouillées. Pour les modifier, demande un code temporaire à l’administrateur.</div>' +
@@ -81,6 +85,7 @@
     var n = String(um.niveau || '').trim().toUpperCase();
     $('pfLevel').value = NIVEAUX.indexOf(n) >= 0 ? n : '';
     $('pfLevel').setAttribute('data-initial', $('pfLevel').value);
+    var ini = $('pfAvatarInitial'); if (ini) ini.textContent = ($('pfName').value.trim().charAt(0) || '?');
   }
 
   function lock() {
@@ -100,7 +105,7 @@
   }
 
   function openModal() {
-    build(); fill(); lock(); hide('pfIdMsg'); hide('pfLvMsg'); hide('pfPwdMsg');
+    build(); fill(); lock(); hide('pfPhotoMsg'); if (window.RevisioPhotos) window.RevisioPhotos.bind(); hide('pfIdMsg'); hide('pfLvMsg'); hide('pfPwdMsg');
     $('pfPwdForm').hidden = true; $('pfPwdBtn').setAttribute('aria-expanded', 'false');
     $('profileModal').hidden = false; document.documentElement.classList.add('pf-open');
     setTimeout(function () { var c = $('pfClose'); if (c) c.focus(); }, 0);

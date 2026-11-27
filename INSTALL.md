@@ -1,12 +1,10 @@
-# Communauté en chat plein écran — installation
-Copier dans le projet (mêmes chemins, en écrasant) : index.html, mobile-ux.css, mobile-ux.js, server.js, sw.js, community-page.js (nouveau).
-⚠ Ces fichiers contiennent aussi le correctif précédent (profil / codes) : si tu as déjà déployé revisio-patch, ils le remplacent sans le casser.
-Redéployer sur Render (l'APK charge le site en ligne). sw.js passe en revisio-v9 pour purger le cache.
+# Photos (profil + chat) — installation
+1. Supabase > SQL Editor : exécuter supabase-photos.sql (bucket « avatars » + politiques). Le bloc 3 (chat) reste commenté : ne l'activer que si l'envoi d'images échoue déjà.
+2. Copier dans le projet (mêmes chemins, en écrasant) : index.html, mobile-ux.css, mobile-ux.js, profile.js, server.js, sw.js + nouveau photos.js
+   (ce dossier contient la version cumulée : profil/codes + chat plein écran + photos ; community-page.js et routes/profile-codes.routes.js sont inchangés).
+3. Redéployer sur Render (l'APK charge le site en ligne). sw.js passe en revisio-v10.
 
-# Test rapide
-1. Bouton 💬 → l'écran plein s'ouvre (le bouton flottant disparaît pendant ce temps, badge conservé à la fermeture).
-2. Texte : taper → le micro devient ➤ ; envoyer → la bulle verte apparaît à droite avec l'heure.
-3. 📎 : choisir une image/PDF → ➤ apparaît ; envoyer.
-4. 🎤 : enregistrer → ⏹️ Arrêter → aperçu ▶️/🗑️ → ➤ envoie la note vocale.
-5. « ↩️ Répondre » sur le message d'un autre → le champ se remplit de @nom.
-6. ← (ou bouton retour Android) → ferme le chat.
+# Test
+1. Avatar > Mon profil > « 📷 Changer ma photo » > choisir une image → « Photo mise à jour », la photo remplace l'initiale dans le header et la modale.
+2. Se déconnecter / reconnecter : la photo reste (user_metadata.avatar_url).
+3. Chat : 📎 > grosse photo (> 5 Mo) → réduite automatiquement puis envoyée ; toucher l'image dans une bulle → agrandissement dans l'app, ✕ pour fermer.

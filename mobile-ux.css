@@ -464,3 +464,17 @@ html.dark .community-page .community-popup-footer{background:rgba(15,23,42,.96);
 html.dark .community-page .cp-composer .community-chat-textarea{background:#1E293B;border-color:#334155;color:#F1F5F9}
 .community-page .cp-composer .community-chat-textarea:focus{outline:none;border-color:var(--blue)}
 .community-page .cp-composer .chat-attach-btn{font-size:22px}
+
+/* ============================================================================
+   13. PHOTO DE PROFIL + AGRANDISSEMENT D'IMAGE DU CHAT
+   ============================================================================ */
+.avatar-btn{position:relative;overflow:hidden}
+.avatar-btn .av-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.avatar-btn.has-photo > span{visibility:hidden}
+.pf-avatar-row{display:flex;align-items:center;gap:14px;margin-bottom:4px}
+.pf-avatar{flex:0 0 72px;width:72px !important;height:72px !important;font-size:30px !important;background:var(--blue-btn,#047857) !important;color:#fff !important;border:0 !important;cursor:default}
+.pf-avatar-actions{flex:1;min-width:0}
+.pf-avatar-actions button{margin-top:0 !important}
+.rv-lightbox{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.rv-lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;touch-action:pinch-zoom}
+.rv-lb-x{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:8px;width:46px;height:46px;border-radius:50% !important;border:0 !important;background:rgba(255,255,255,.18) !important;color:#fff !important;font-size:20px;cursor:pointer;z-index:1}
