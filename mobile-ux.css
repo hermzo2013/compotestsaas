@@ -28,10 +28,7 @@ body{color:var(--rv-ink)}
 @media(min-width:600px){.hide-mobile{display:inline}}
 
 /* ---------- 2. HEADER : une seule barre ---------- */
-/* Android 15+ / iPhone : le contenu passe sous la barre d'état → l'en-tête absorbe la zone (env = 0 sur ordinateur) */
-body{padding-top:0 !important}
-header{flex-wrap:nowrap;box-sizing:border-box;height:calc(56px + env(safe-area-inset-top,0px));min-height:calc(56px + env(safe-area-inset-top,0px));padding:calc(8px + env(safe-area-inset-top,0px)) 14px 8px;position:sticky;top:0;z-index:900;align-items:center}
-.exam-header{padding-top:calc(15px + env(safe-area-inset-top,0px))}
+header{flex-wrap:nowrap;box-sizing:border-box;height:56px;min-height:56px;padding:8px 14px;position:sticky;top:0;z-index:900;align-items:center}
 header .brand{display:flex;align-items:center}
 header .brand img{height:24px;width:auto;display:block}
 .header-actions{flex-wrap:nowrap;gap:6px;margin-left:auto}
@@ -249,3 +246,87 @@ html.in-exam #fabCourse{display:none !important}
 .rv-more-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 12px;background:transparent;color:var(--rv-ink);border:0;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
 .rv-more-menu button:hover{background:rgba(4,120,87,.1)}
 .rv-more-menu button.danger{color:var(--red)}
+
+/* ============================================================
+   Correctif visibilité boutons
+   Cases à cocher, « ⋯ » (.rv-mini), crayon (.btn-edit-course) et .btn-icon
+   des listes Bibliothèque / Cours : TOUJOURS visibles, clair ET sombre.
+   Cause d'origine : « ⋯ » = texte blanc (règle globale button) sur fond
+   transparent → invisible sur carte blanche ; en sombre --line = #1E293B =
+   couleur de la carte → bordure invisible ; survol (vert/rose/ambre) qui
+   « allume » le bouton puis l'éteint ; halo blanc natif du tap mobile.
+   Ici : le repos est déjà le style final, :hover/:focus ne changent rien,
+   seul :active donne une légère variation de teinte.
+   :is(html.dark, html) → spécificité ≥ aux anciennes règles html.dark …
+   ============================================================ */
+:root{
+  --opt-fg:#111111;
+  --opt-bg:rgba(0,0,0,.06);
+  --opt-bd:rgba(0,0,0,.12);
+  --opt-bg-active:rgba(0,0,0,.16);
+  --opt-check-bd:#333333;
+}
+html.dark{
+  --opt-fg:#FFFFFF;
+  --opt-bg:rgba(255,255,255,.10);
+  --opt-bd:rgba(255,255,255,.25);
+  --opt-bg-active:rgba(255,255,255,.20);
+  --opt-check-bd:#FFFFFF;
+}
+
+/* Boutons : .btn-icon, « ⋯ » de la Bibliothèque, crayon des Cours — repos */
+:is(html.dark, html) :is(.btn-icon, .rv-card .rv-mini, .course-item-actions .btn-edit-course){
+  position:relative;
+  display:inline-flex;align-items:center;justify-content:center;
+  box-sizing:border-box;flex-shrink:0;
+  width:36px;height:36px;min-width:36px;min-height:36px;padding:0;
+  border-radius:18px;
+  color:var(--opt-fg);
+  background:var(--opt-bg);
+  border:1px solid var(--opt-bd);
+  line-height:1;
+  opacity:1;visibility:visible;filter:none;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;   /* supprime le flash blanc au toucher */
+  transition:background-color .15s ease;
+}
+/* Zone tactile ≥ 44 px sans agrandir le bouton visible */
+:is(html.dark, html) :is(.btn-icon, .rv-card .rv-mini, .course-item-actions .btn-edit-course)::after{
+  content:"";position:absolute;inset:-4px;
+}
+/* Survol / focus souris : AUCUN changement (le bouton ne « s'allume » plus) */
+:is(html.dark, html) :is(.btn-icon, .rv-card .rv-mini, .course-item-actions .btn-edit-course):is(:hover, :focus){
+  color:var(--opt-fg);
+  background:var(--opt-bg);
+  border-color:var(--opt-bd);
+  opacity:1;filter:none;
+}
+/* Appui : simple changement de teinte */
+:is(html.dark, html) :is(.btn-icon, .rv-card .rv-mini, .course-item-actions .btn-edit-course):active{
+  background:var(--opt-bg-active);
+}
+
+/* Cases à cocher (Bibliothèque : .quiz-select-checkbox ; Cours : case de .course-item-left) */
+:is(html.dark, html) :is(.quiz-select-checkbox, .rv-card input[type="checkbox"], .course-item-left input[type="checkbox"]){
+  -webkit-appearance:none;appearance:none;
+  box-sizing:border-box;flex-shrink:0;margin:0;padding:0;
+  border:1.5px solid var(--opt-check-bd);
+  border-radius:5px;
+  background:transparent;
+  opacity:1;visibility:visible;
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+  transition:background-color .15s ease;
+}
+:is(html.dark, html) :is(.quiz-select-checkbox, .rv-card input[type="checkbox"], .course-item-left input[type="checkbox"]):checked{
+  background-color:#10B981;
+  border-color:#10B981;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round' d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:center;background-size:14px 14px;
+}
+:is(html.dark, html) :is(.quiz-select-checkbox, .rv-card input[type="checkbox"], .course-item-left input[type="checkbox"]):is(:hover, :focus):not(:checked){
+  border-color:var(--opt-check-bd);background:transparent;
+}
+:is(html.dark, html) :is(.quiz-select-checkbox, .rv-card input[type="checkbox"], .course-item-left input[type="checkbox"]):active:not(:checked){
+  background:var(--opt-bg-active);
+}
