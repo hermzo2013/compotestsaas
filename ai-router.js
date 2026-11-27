@@ -10,6 +10,9 @@ import { buildCacheKey, getCached, setCached } from './ai-cache.js';
 const log = childLogger('ai-router');
 const aiLog = createAiLogger();
 
+// Erreurs passagères côté fournisseur (surcharge, indisponibilité, réseau) : à ne pas confondre avec une clé invalide.
+const TEMPORARY_ERROR_RE = /\b(500|502|503|504)\b|UNAVAILABLE|high demand|overloaded|temporar|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|fetch failed/i;
+
 /**
  * Résout l'ordre des fournisseurs à essayer pour une tâche donnée.
  * 1. Fournisseur primaire de la tâche (si configuré et activé)
@@ -223,6 +226,12 @@ export async function testProviderConnection(providerName) {
   if (!result.ok) log.warn({ provider: providerName, model: provider.model, err: String(result.error || '').slice(0, 400) }, 'test de connexion fournisseur échoué');
   if (result.ok) {
     await updateProviderStatus(providerName, 'connected', null);
+  } else if (TEMPORARY_ERROR_RE.test(String(result.error || '')) && !isQuotaError(String(result.error || ''))) {
+    // Panne passagère du fournisseur (503 « forte demande », timeout…) : ce n'est PAS un problème de clé.
+    // On ne passe donc pas en « auth_error » (ce statut exclut le fournisseur du routage jusqu'au prochain test réussi).
+    const keep = providerConfig.status === 'auth_error' ? 'configured' : providerConfig.status;
+    await updateProviderStatus(providerName, keep, ('Indisponible temporairement : ' + (result.error || '')).slice(0, 500));
+    result.temporary = true;
   } else {
     await updateProviderStatus(providerName, 'auth_error', result.error || 'Échec du test');
   }
