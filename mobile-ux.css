@@ -381,3 +381,86 @@ html.dark .pf-body input:disabled,html.dark .pf-body input[readonly]{background:
 .pf-small{max-width:340px}
 .pf-code{font-size:38px;font-weight:800;letter-spacing:10px;padding:12px 0 12px 10px;margin:8px 0;border-radius:14px;background:rgba(4,120,87,.10);color:var(--rv-ink);user-select:all}
 .pf-code.pf-expired{opacity:.4;text-decoration:line-through}
+
+/* ============================================================================
+   12. COMMUNAUTÉ — chat plein écran (style WhatsApp / Messenger)
+   Le conteneur garde l'id #communityPopup et la classe .show (toute la logique existante en dépend) ;
+   seule sa présentation change. Sélecteur #communityPopup.community-page = plus spécifique que les anciennes règles !important.
+   ============================================================================ */
+#communityPopup.community-page{
+  position:fixed !important;inset:0 !important;width:100% !important;height:auto !important;max-width:none !important;max-height:none !important;
+  right:0 !important;bottom:0 !important;left:0 !important;top:0 !important;margin:0 !important;
+  z-index:9998 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;
+  background:#E7F0EB;color:var(--rv-ink);display:none;flex-direction:column;overflow:hidden}
+#communityPopup.community-page.show{display:flex;animation:cpIn .22s ease-out}
+@keyframes cpIn{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+html.cp-open,html.cp-open body{overflow:hidden}
+html.cp-open #communityWidget{display:none !important}      /* le bouton flottant (et son badge) reste en place, il réapparaît à la fermeture */
+
+/* --- Header --- */
+.community-page .cp-header{flex:0 0 auto;display:flex;align-items:center;gap:4px;background:var(--navy);color:#fff;
+  padding:calc(6px + env(safe-area-inset-top,0px)) 6px 6px;min-height:56px;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.community-page .cp-back,.community-page .cp-spacer{flex:0 0 44px;width:44px;height:44px}
+.community-page .cp-back{display:flex;align-items:center;justify-content:center;padding:0;border:0 !important;border-radius:50% !important;
+  background:transparent !important;color:#fff !important;font-size:26px;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.community-page .cp-back:active{background:rgba(255,255,255,.18) !important}
+.community-page .cp-title{flex:1;min-width:0;text-align:center}
+.community-page .cp-title h3{margin:0;font-size:17px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.community-page .cp-status{display:block;font-size:11.5px;color:#A7F3D0;line-height:1.2}
+.community-page .cp-status::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#34D399;margin-right:5px;vertical-align:1px}
+.community-page .cp-status.off{color:#FCA5A5}.community-page .cp-status.off::before{background:#F87171}
+
+/* --- Zone de messages : le plus récent en bas (le JS existant liste du plus récent au plus ancien → column-reverse) --- */
+.community-page .community-popup-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column-reverse;gap:6px;padding:12px 10px;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  background-color:#E7F0EB;background-image:radial-gradient(rgba(6,95,70,.07) 1.2px,transparent 1.3px);background-size:18px 18px}
+.community-page .community-popup-body > p{margin:auto !important}
+
+/* --- Bulles --- */
+.community-page .chat-msg{display:flex;flex-direction:column;max-width:84%;align-self:flex-start;margin:0;padding:6px 10px 5px;
+  background:#fff;color:#1F2937;border:0;border-radius:4px 14px 14px 14px;box-shadow:0 1px 1px rgba(0,0,0,.13)}
+.community-page .chat-msg.is-mine{align-self:flex-end;background:var(--active-bg,#D1FAE5);border-radius:14px 4px 14px 14px}
+.community-page .chat-msg-header{display:contents}
+.community-page .chat-msg-author{order:-2;font-size:12.5px;font-weight:800;color:var(--navy);margin-bottom:2px}
+.community-page .chat-msg.is-mine .chat-msg-author{display:none}
+.community-page .chat-reply-info{order:-1;margin:0 0 4px;padding:3px 8px;border-left:3px solid var(--blue);background:rgba(0,0,0,.05);border-radius:6px;font-style:normal;font-size:11.5px}
+.community-page .chat-msg-content{font-size:15px;line-height:1.35;color:#111827}
+.community-page .chat-msg-date{order:1;align-self:flex-end;margin-top:2px;font-size:10.5px;color:#6B7280;line-height:1}
+.community-page .chat-msg-actions{order:2;margin-top:3px;gap:10px}
+.community-page .chat-msg-actions button{background:transparent;border:0;padding:2px 0;font-size:11px;font-weight:700;color:var(--blue);min-height:28px}
+.community-page .chat-msg-actions button.del{background:transparent;color:var(--red)}
+.community-page .chat-attachment img{max-height:240px;border:0;border-radius:10px;margin-top:2px}
+.community-page .chat-audio-player{margin-top:2px;background:rgba(6,95,70,.08);border-color:rgba(6,95,70,.18);min-width:210px}
+
+/* --- Zone de saisie --- */
+.community-page .community-popup-footer{flex:0 0 auto;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.96);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-top:1px solid var(--line)}
+.community-page .community-popup-footer .community-replying-to,.community-page .community-popup-footer .voice-recorder,
+.community-page .community-popup-footer .voice-preview,.community-page .community-popup-footer .chat-attach-preview{margin:0 2px 6px}
+.community-page .cp-composer{display:flex;align-items:flex-end;gap:6px}
+.community-page .cp-count{display:none}
+.community-page .cp-composer .community-chat-textarea{flex:1;min-width:0;width:auto;min-height:44px;max-height:120px;height:44px;resize:none;box-sizing:border-box;
+  padding:11px 16px;border-radius:22px;border:1px solid var(--line);background:#fff;color:#111827;font-size:16px;line-height:1.25;overflow-y:auto}
+.community-page .cp-composer .chat-attach-btn,.community-page .cp-composer .chat-mic-btn,.community-page .cp-composer .cp-send{
+  flex:0 0 46px;width:46px;height:46px;min-height:46px;padding:0;border-radius:50% !important;display:flex;align-items:center;justify-content:center;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;cursor:pointer}
+.community-page .cp-composer .chat-attach-btn{background:transparent !important;border:0 !important;color:#6B7280 !important;font-size:25px}
+.community-page .cp-composer .chat-mic-btn,.community-page .cp-composer .cp-send{background:var(--blue-btn,#047857) !important;border:0 !important;color:#fff !important;font-size:20px}
+.community-page .cp-composer .chat-mic-btn.recording{background:#EF4444 !important}
+.community-page .cp-composer .cp-send{display:none;font-size:19px;padding-left:3px}
+.community-page.has-content .cp-composer .cp-send{display:flex}
+.community-page.has-content .cp-composer .chat-mic-btn{display:none}
+.community-page .cp-composer .cp-send:disabled{opacity:.6}
+
+/* --- Mode sombre --- */
+html.dark #communityPopup.community-page,html.dark .community-page .community-popup-body{background-color:#0B1512;background-image:radial-gradient(rgba(255,255,255,.04) 1.2px,transparent 1.3px)}
+html.dark .community-page .cp-header{background:#022C22}
+html.dark .community-page .chat-msg{background:#1E293B;color:#E5E7EB}
+html.dark .community-page .chat-msg.is-mine{background:#14532D}
+html.dark .community-page .chat-msg-content{color:#F1F5F9}
+html.dark .community-page .chat-msg-author{color:#6EE7B7}
+html.dark .community-page .chat-msg-date{color:#94A3B8}
+html.dark .community-page .community-popup-footer{background:rgba(15,23,42,.96);border-color:#334155}
+html.dark .community-page .cp-composer .community-chat-textarea{background:#1E293B;border-color:#334155;color:#F1F5F9}
+.community-page .cp-composer .community-chat-textarea:focus{outline:none;border-color:var(--blue)}
+.community-page .cp-composer .chat-attach-btn{font-size:22px}

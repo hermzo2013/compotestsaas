@@ -1568,34 +1568,36 @@ html.dark .auth-btn,html.dark .auth-overlay{background:linear-gradient(135deg,#0
 
 <!-- BULLE FLOTTANTE COMMUNAUTÉ -->
 <div id="communityWidget" onclick="toggleCommunityPopup()" title="Ouvrir le chat Communauté">💬<span id="communityWidgetBadge" class="widget-badge" style="display:none">0</span></div>
-<div id="communityPopup">
-  <div class="community-popup-header"><h3>💬 Communauté</h3><button onclick="toggleCommunityPopup()" title="Fermer">✖</button></div>
+<div id="communityPopup" class="community-page" role="dialog" aria-modal="true" aria-label="Communauté">
+  <div class="cp-header">
+    <button type="button" class="cp-back" onclick="toggleCommunityPopup()" aria-label="Retour" title="Retour">←</button>
+    <div class="cp-title"><h3>Communauté</h3><span class="cp-status" id="cpStatus">en ligne</span></div>
+    <span class="cp-spacer" aria-hidden="true"></span>
+  </div>
   <div class="community-popup-body" id="communityList"><p style="color:var(--muted);text-align:center;padding:20px;">Chargement...</p></div>
   <div class="community-popup-footer">
     <div id="replyingTo" class="community-replying-to" style="display:none;"><span id="replyingToText">Répondre à ...</span><button onclick="cancelReply()" title="Annuler">✖</button></div>
-    <input type="file" id="communityFileInput" accept="image/*,.pdf" style="display:none" onchange="onAttachmentSelected(this)">
-    <div class="chat-input-toolbar" id="attachmentToolbar">
-      <button type="button" class="chat-attach-btn" onclick="document.getElementById('communityFileInput').click()" title="Joindre un fichier"><i class='bx bx-paperclip' aria-hidden="true"></i></button>
-      <!-- 🎤 Bouton micro : charge community-voice.js à la demande puis démarre -->
-      <button type="button" id="voiceMicBtn" class="chat-mic-btn" onclick="window.onVoiceMicClick && window.onVoiceMicClick()" title="Enregistrer une note vocale">🎤</button>
-      <div id="attachmentPreview" class="chat-attach-preview" style="display:none;"><span id="attachmentName"></span><button type="button" onclick="removeAttachment()" title="Retirer">✖</button></div>
-    </div>
     <!-- 🎤 Zone affichée PENDANT l'enregistrement -->
     <div id="voiceRecorder" class="voice-recorder">
       <span class="voice-rec-dot">🔴</span><span id="voiceTimer" class="voice-rec-time">00:00</span>
       <div class="voice-rec-bar"><div id="voiceBarFill"></div></div>
       <button type="button" onclick="window.CommunityVoice && CommunityVoice.stop()">⏹️ Arrêter</button>
     </div>
-    <!-- 🎤 Aperçu APRÈS l'enregistrement (écouter / supprimer avant de publier) -->
+    <!-- 🎤 Aperçu APRÈS l'enregistrement (écouter / supprimer avant d'envoyer) -->
     <div id="voicePreview" class="voice-preview">
       <button type="button" id="voicePlayBtn" class="voice-play" onclick="window.CommunityVoice && CommunityVoice.togglePreview()" title="Écouter">▶️</button>
       <span id="voicePreviewDuration">00:00</span>
       <button type="button" class="voice-del" onclick="window.CommunityVoice && CommunityVoice.cancel()">🗑️ Supprimer</button>
     </div>
-    <textarea id="communityInput" class="community-chat-textarea" placeholder="Écrivez votre message..." maxlength="1000"></textarea>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-      <span style="font-size:10px;color:var(--muted)"><span id="communityCharCount">0</span>/1000</span>
-      <button id="communityPostBtn" onclick="postMessage()" style="padding:8px 14px;font-size:12px;">📤 Publier</button>
+    <div id="attachmentPreview" class="chat-attach-preview" style="display:none;"><span id="attachmentName"></span><button type="button" onclick="removeAttachment()" title="Retirer">✖</button></div>
+    <input type="file" id="communityFileInput" accept="image/*,.pdf" style="display:none" onchange="onAttachmentSelected(this)">
+    <div class="cp-composer" id="attachmentToolbar">
+      <button type="button" class="chat-attach-btn" onclick="document.getElementById('communityFileInput').click()" title="Joindre un fichier" aria-label="Joindre un fichier">📎</button>
+      <textarea id="communityInput" class="community-chat-textarea" rows="1" placeholder="Message" maxlength="1000" aria-label="Message"></textarea>
+      <span class="cp-count" aria-hidden="true"><span id="communityCharCount">0</span>/1000</span>
+      <!-- 🎤 Micro (remplacé par ➤ dès qu'il y a du contenu à envoyer) -->
+      <button type="button" id="voiceMicBtn" class="chat-mic-btn" onclick="window.onVoiceMicClick && window.onVoiceMicClick()" title="Enregistrer une note vocale" aria-label="Note vocale">🎤</button>
+      <button type="button" id="communityPostBtn" class="cp-send" onclick="postMessage()" title="Envoyer" aria-label="Envoyer">➤</button>
     </div>
   </div>
 </div>
@@ -3963,7 +3965,7 @@ async function loadCommunity() {
       const replyBtn = !isAuthor ? `<button onclick="startReply('${post.id}', '${post.user_id}', '${esc(post.author_name || 'Anonyme')}')">↩️ Répondre</button>` : '';
       const deleteBtn = canDelete ? `<button class="del" onclick="deleteCommunityPost('${post.id}')">🗑️</button>` : '';
       return `<div class="chat-msg ${isAuthor ? 'is-mine' : ''}">
-        <div class="chat-msg-header"><span class="chat-msg-author">👤 ${esc(post.author_name || 'Anonyme')}</span><span class="chat-msg-date">${date}</span></div>
+        <div class="chat-msg-header"><span class="chat-msg-author">${esc(post.author_name || 'Anonyme')}</span><span class="chat-msg-date">${window.rvChatTime ? rvChatTime(post.created_at) : date}</span></div>
         ${replyContext}${contentHtml}${attachmentHtml}
         <div class="chat-msg-actions">${replyBtn}${deleteBtn}</div></div>`;
     }).join('');
@@ -6146,6 +6148,7 @@ $('scoreHomeBtn').addEventListener('click', () => closeExamView());
 <script src="/pagination.js" defer></script>
 <script src="/mobile-ux.js" defer></script>
 <script src="/profile.js" defer></script>
+<script src="/community-page.js" defer></script>
 <script src="/a11y.js" defer></script>
 <script src="/consent.js" defer></script>
 </body></html>
