@@ -330,3 +330,15 @@ html.dark{
 :is(html.dark, html) :is(.quiz-select-checkbox, .rv-card input[type="checkbox"], .course-item-left input[type="checkbox"]):active:not(:checked){
   background:var(--opt-bg-active);
 }
+
+/* ---------- Profil : « Mes informations » (niveau modifiable, nom/matricule en lecture seule) ---------- */
+.rv-info{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--rv-card);margin-bottom:16px}
+.rv-info h3{margin:0;padding:12px 16px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--rv-sub);background:rgba(0,0,0,.03)}
+.rv-info-body{padding:4px 16px 16px}
+.rv-info-body label:first-child{margin-top:8px}
+.rv-info-body input:disabled,.rv-info-body input[readonly]{background:#F3F4F6;color:var(--rv-ink);-webkit-text-fill-color:var(--rv-ink);opacity:1;cursor:not-allowed}
+html.dark .rv-info-body input:disabled,html.dark .rv-info-body input[readonly]{background:#172033;border-style:dashed}
+.rv-info-body input:disabled,.rv-info-body input[readonly]{border-style:dashed}
+.rv-info-body button{margin-top:14px;width:100%}
+.rv-info-body #profPwdForm[hidden]{display:none}
+.rv-info-sep{border:0;border-top:1px solid var(--line);margin:18px 0 4px}

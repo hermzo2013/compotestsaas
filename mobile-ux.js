@@ -41,7 +41,7 @@
     m.addEventListener('click', function (e) { if (e.target.closest('button')) setTimeout(function () { setMenu(false); }, 0); });
     document.addEventListener('click', function (e) { if (!m.hidden && !e.target.closest('.profile-wrap')) setMenu(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMenu(false); });
-    var p = $('pmProfile'); if (p) p.addEventListener('click', function () { goTab('profile'); });
+    var p = $('pmProfile'); if (p) p.addEventListener('click', function () { fillProfileInfo(); goTab('profile'); });
     var n = $('pmInbox'); if (n) n.addEventListener('click', function () { var bell = $('bellBtn'); if (bell) bell.click(); });
   }
   function goTab(name) { try { if (typeof activateTab === 'function') activateTab(name); window.scrollTo(0, 0); } catch (e) {} }
@@ -66,6 +66,7 @@
       '<button type="button" id="aboutCookies">Gérer les cookies <span>›</span></button>' +
       '<div class="rv-credit">Développé par <b>NSC-GROUP</b> ( THC )</div></div></div>';
     main.appendChild(sec);
+    buildProfileInfo(sec);
     $('aboutCookies').addEventListener('click', function () { if (window.RevisioConsent) window.RevisioConsent.open(); });
   }
 
@@ -154,41 +155,24 @@
     filename = String(filename || String(url).split('?')[0].split('/').pop() || 'cours.pdf')
       .replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').trim() || 'cours.pdf';
 
-    // 1) Application emballée par Median / GoNative : téléchargement géré par l'appli
-    if (/median|gonative/i.test(navigator.userAgent || '')) {
+    if (isNativeApp()) {                                // ===== App Capacitor (Android / iOS) =====
       try {
-        if (window.median && window.median.share && typeof window.median.share.downloadFile === 'function') {
-          window.median.share.downloadFile({ url: String(url), filename: filename, open: true });
-        } else { window.location.href = url; }
-      } catch (e) { window.location.href = url; }
-      return;
-    }
-    // 2) Application Android avec pont natif (DownloadManager) : window.Android.downloadFile
-    try {
-      if (window.Android && typeof window.Android.downloadFile === 'function') { window.Android.downloadFile(String(url), filename); return; }
-    } catch (e) { alert('Téléchargement impossible : ' + (e && e.message || e)); return; }
-    // 3) Application Capacitor avec plugin Filesystem
-    if (isNativeApp()) {
-      var FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
-      if (!FS) {   // APK sans support de téléchargement : on n'ouvre rien (la WebView resterait bloquée sur le fichier)
-        alert("Le téléchargement n'est pas disponible dans cette version de l'application. Installe la dernière version, ou ouvre Révisio dans ton navigateur.");
-        return;
-      }
-      try {
+        var FS = window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+        if (!FS) throw new Error('Plugin Filesystem absent (npm install @capacitor/filesystem puis npx cap sync)');
         var res = await fetch(url);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var data = await blobToBase64(await res.blob());
         try { await FS.requestPermissions(); } catch (e) { /* Android 11+ : sans objet */ }
         await FS.writeFile({ path: filename, data: data, directory: 'DOCUMENTS' });   // pas d'encoding = base64
         alert('Fichier sauvegardé dans vos Documents !');
-      } catch (e) {
-        try { console.warn('[download]', e && e.message || e); } catch (x) {}
-        alert("Enregistrement impossible : " + (e && e.message || e));
+      } catch (e) {                                     // écriture refusée / CORS / plugin absent : on ouvre le fichier
+        try { console.warn('[download] repli navigateur :', e && e.message || e); } catch (x) {}
+        alert("Enregistrement dans Documents impossible : le fichier va s'ouvrir dans le navigateur.");
+        window.open(url, '_blank');
       }
       return;
     }
-    // 4) Navigateur : fetch + Blob + a.click()
-    try {
+    try {                                               // ===== Navigateur : fetch + Blob + a.click() =====
       var r2 = await fetch(url);
       if (!r2.ok) throw new Error('HTTP ' + r2.status);
       var href = URL.createObjectURL(await r2.blob());
@@ -198,6 +182,106 @@
       setTimeout(function () { URL.revokeObjectURL(href); }, 4000);
     } catch (e) { window.open(url, '_blank', 'noopener'); }
   };
+
+  /* ---------- Page Profil > « Mes informations » ----------
+     Nom/prénom et matricule : lecture seule (champs disabled + readonly, jamais envoyés à Supabase).
+     Niveau : modifiable → supabaseClient.auth.updateUser({ data: { niveau } }).
+     Mot de passe : formulaire intégré → supabaseClient.auth.updateUser({ password }). */
+  var NIVEAUX = ['LICENCE 1', 'LICENCE 2', 'LICENCE 3'];
+  function sbClient() { try { return typeof supabaseClient !== 'undefined' ? supabaseClient : null; } catch (e) { return null; } }
+  function sessionUser() { try { return typeof currentUser !== 'undefined' ? currentUser : null; } catch (e) { return null; } }
+  function say(el, kind, text) {                         // kind : 'ok' | 'err' | '' (info)
+    if (!el) return;
+    el.className = 'notice' + (kind ? ' ' + kind : '');
+    el.textContent = text;
+  }
+  function hideMsg(el) { if (el) { el.className = 'notice hide'; el.textContent = ''; } }
+
+  function fillProfileInfo() {
+    var u = sessionUser(); if (!u || !$('profFullName')) return;
+    var um = u.user_metadata || {}, am = u.app_metadata || {}, email = String(u.email || '');
+    /* app_metadata d'abord (non modifiable par l'utilisateur), puis user_metadata ; le matricule sert aussi d'identifiant e-mail (@comptest.local) */
+    var fullName = am.full_name || um.full_name || email.split('@')[0] || '—';
+    var matricule = am.matricule || um.matricule || (/@comptest\.local$/i.test(email) ? email.split('@')[0] : '') || '—';
+    $('profFullName').value = fullName;
+    $('profMatricule').value = matricule;
+    var niveau = String(um.niveau || '').trim().toUpperCase();
+    var sel = $('profNiveau');
+    sel.value = NIVEAUX.indexOf(niveau) >= 0 ? niveau : '';
+    sel.setAttribute('data-initial', sel.value);
+    hideMsg($('profLevelMsg')); hideMsg($('profPwdMsg'));
+  }
+
+  async function saveLevel() {
+    var client = sbClient(), u = sessionUser(), sel = $('profNiveau'), msg = $('profLevelMsg'), btn = $('profSaveLevel');
+    if (!client || !u) return say(msg, 'err', 'Session expirée : reconnecte-toi.');
+    var v = sel.value;
+    if (NIVEAUX.indexOf(v) < 0) return say(msg, 'err', 'Choisis un niveau valide.');
+    if (v === sel.getAttribute('data-initial')) return say(msg, '', 'Aucun changement à enregistrer.');
+    btn.disabled = true; var label = btn.textContent; btn.textContent = 'Enregistrement…';
+    try {
+      /* On n'envoie QUE « niveau » : Supabase fusionne user_metadata, nom et matricule ne sont jamais touchés */
+      var res = await client.auth.updateUser({ data: { niveau: v } });
+      if (res.error) throw res.error;
+      sel.setAttribute('data-initial', v);
+      say(msg, 'ok', '✅ Niveau mis à jour : ' + v + '.');
+    } catch (e) {
+      say(msg, 'err', 'Erreur : ' + ((e && e.message) || 'enregistrement impossible.'));
+    } finally { btn.disabled = false; btn.textContent = label; }
+  }
+
+  async function savePassword(ev) {
+    if (ev) ev.preventDefault();
+    var client = sbClient(), msg = $('profPwdMsg'), btn = $('profPwdSave');
+    var p1 = $('profPwd1').value, p2 = $('profPwd2').value;
+    if (!client || !sessionUser()) return say(msg, 'err', 'Session expirée : reconnecte-toi.');
+    if (p1.length < 6) return say(msg, 'err', 'Mot de passe trop court (6 caractères minimum).');
+    if (p1 !== p2) return say(msg, 'err', 'Les deux mots de passe ne correspondent pas.');
+    btn.disabled = true; var label = btn.textContent; btn.textContent = 'Modification…';
+    try {
+      var res = await client.auth.updateUser({ password: p1 });
+      if (res.error) throw res.error;
+      $('profPwd1').value = ''; $('profPwd2').value = '';
+      say(msg, 'ok', '✅ Mot de passe modifié avec succès.');
+    } catch (e) {
+      say(msg, 'err', 'Erreur : ' + ((e && e.message) || 'modification impossible.'));
+    } finally { btn.disabled = false; btn.textContent = label; }
+  }
+
+  function buildProfileInfo(sec) {
+    if (!sec || $('profFullName')) return;
+    var box = document.createElement('div');
+    box.className = 'rv-info';
+    box.innerHTML =
+      '<h3>Mes informations</h3><div class="rv-info-body">' +
+      '<label for="profFullName">Nom et prénom</label>' +
+      '<input id="profFullName" type="text" value="—" disabled readonly autocomplete="off">' +
+      '<label for="profMatricule">Matricule</label>' +
+      '<input id="profMatricule" type="text" value="—" disabled readonly autocomplete="off">' +
+      '<label for="profNiveau">Niveau</label>' +
+      '<select id="profNiveau"><option value="" disabled>Choisir un niveau</option>' +
+      NIVEAUX.map(function (n) { return '<option value="' + n + '">' + n + '</option>'; }).join('') + '</select>' +
+      '<button type="button" id="profSaveLevel">Enregistrer</button>' +
+      '<div id="profLevelMsg" class="notice hide" role="status" aria-live="polite"></div>' +
+      '<hr class="rv-info-sep">' +
+      '<button type="button" class="secondary" id="profPwdToggle" aria-expanded="false" aria-controls="profPwdForm">🔑 Modifier le mot de passe</button>' +
+      '<form id="profPwdForm" hidden novalidate>' +
+      '<label for="profPwd1">Nouveau mot de passe (6 caractères minimum)</label>' +
+      '<input id="profPwd1" type="password" autocomplete="new-password">' +
+      '<label for="profPwd2">Confirmer le mot de passe</label>' +
+      '<input id="profPwd2" type="password" autocomplete="new-password">' +
+      '<button type="submit" id="profPwdSave">Valider</button>' +
+      '<div id="profPwdMsg" class="notice hide" role="status" aria-live="polite"></div></form></div>';
+    var about = sec.querySelector('.rv-about');
+    if (about) about.parentNode.insertBefore(box, about); else sec.appendChild(box);
+    $('profSaveLevel').addEventListener('click', saveLevel);
+    $('profPwdForm').addEventListener('submit', savePassword);
+    $('profPwdToggle').addEventListener('click', function () {
+      var f = $('profPwdForm'), open = f.hidden;
+      f.hidden = !open; this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) $('profPwd1').focus();
+    });
+  }
 
   /* ---------- Init ---------- */
   function init() {
