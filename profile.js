@@ -32,8 +32,8 @@
     '<div class="pf-head"><h3 id="pfTitle">👤 Mon profil</h3><button type="button" class="pf-x" id="pfClose" aria-label="Fermer">✕</button></div>' +
     '<div class="pf-body">' +
     '<div class="pf-avatar-row"><span id="pfAvatar" class="avatar-btn pf-avatar"><span id="pfAvatarInitial">?</span></span>' +
-    '<div class="pf-avatar-actions"><button type="button" class="secondary" id="pfPhotoBtn">📷 Changer ma photo</button>' +
-    '<input type="file" id="pfPhotoInput" accept="image/*" hidden></div></div>' +
+    '<div class="pf-avatar-actions"><button type="button" class="secondary" id="pfCamBtn">📷 Prendre une photo</button>' +
+    '<button type="button" class="secondary" id="pfFileBtn">🖼️ Choisir un fichier</button></div></div>' +
     '<div id="pfPhotoMsg" class="notice hide" role="status" aria-live="polite"></div>' +
     '<label for="pfName">Nom et prénom</label><input id="pfName" type="text" disabled readonly autocomplete="off">' +
     '<label for="pfMat">Matricule</label><input id="pfMat" type="text" disabled readonly autocomplete="off">' +

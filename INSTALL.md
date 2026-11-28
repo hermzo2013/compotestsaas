@@ -1,10 +1,22 @@
-# Photos (profil + chat) — installation
-1. Supabase > SQL Editor : exécuter supabase-photos.sql (bucket « avatars » + politiques). Le bloc 3 (chat) reste commenté : ne l'activer que si l'envoi d'images échoue déjà.
-2. Copier dans le projet (mêmes chemins, en écrasant) : index.html, mobile-ux.css, mobile-ux.js, profile.js, server.js, sw.js + nouveau photos.js
-   (ce dossier contient la version cumulée : profil/codes + chat plein écran + photos ; community-page.js et routes/profile-codes.routes.js sont inchangés).
-3. Redéployer sur Render (l'APK charge le site en ligne). sw.js passe en revisio-v10.
+# Avatars (inscription, caméra/fichier, chat) — installation
+1. Supabase > SQL Editor : (si pas encore fait) supabase-photos.sql, PUIS supabase-avatars-public.sql.
+2. Copier dans le projet (mêmes chemins, en écrasant) : index.html, mobile-ux.css, profile.js, photos.js, sw.js
+   + nouveau dossier public/avatars/ (4 SVG : preset-1.svg … preset-4.svg).
+   (server.js, mobile-ux.js, community-page.js, routes/ : inchangés, fournis pour que le dossier soit cumulatif.)
+3. Redéployer sur Render. sw.js passe en revisio-v11.
 
-# Test
-1. Avatar > Mon profil > « 📷 Changer ma photo » > choisir une image → « Photo mise à jour », la photo remplace l'initiale dans le header et la modale.
-2. Se déconnecter / reconnecter : la photo reste (user_metadata.avatar_url).
-3. Chat : 📎 > grosse photo (> 5 Mo) → réduite automatiquement puis envoyée ; toucher l'image dans une bulle → agrandissement dans l'app, ✕ pour fermer.
+## Caméra dans l'APK (à faire côté Android, une seule fois)
+- Sans rien changer : le bouton « Prendre une photo » utilise <input capture="user|environment">. Sur Android cela exige la permission CAMERA
+  dans android/app/src/main/AndroidManifest.xml (elle n'y est pas aujourd'hui) :
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+- Option « plugin Capacitor Camera » (meilleure expérience) : npm i @capacitor/camera && npx cap sync android, puis reconstruire l'APK.
+  photos.js l'utilise automatiquement s'il est présent, sinon il retombe sur l'attribut HTML.
+- Il faut reconstruire l'APK dans les deux cas (le manifeste est dans l'APK, pas sur Render).
+
+## Test
+1. Inscription : choisir un avatar par défaut → aperçu ; recliquer = désélectionner. Ou 📷 / 🖼️ → aperçu de la photo recadrée.
+2. S'inscrire : avatar par défaut → enregistré dans user_metadata.avatar_url ; photo → envoyée dans avatars/{id}/avatar.jpg
+   (immédiatement si une session s'ouvre, sinon à la première connexion).
+3. Chat : chaque bulle d'un autre membre affiche son avatar rond 28 px (ou l'initiale dans un cercle de couleur) ; 📷 à côté de 📎 sur mobile.
+4. Header : ta photo remplace l'initiale.

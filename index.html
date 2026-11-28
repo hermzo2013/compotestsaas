@@ -1354,6 +1354,7 @@ html.dark .auth-btn,html.dark .auth-overlay{background:linear-gradient(135deg,#0
       <img src="https://compotestsaas.onrender.com/site.png" alt="Logo Révisio" class="auth-logo" width="180" height="60" decoding="async">
       <h2>Inscription</h2>
       <form id="registerForm" novalidate>
+        <div id="regAvatarPicker" class="rav-picker"></div>
         <div class="auth-input-group"><i class='bx bx-user' aria-hidden="true"></i><input type="text" id="regLastName" placeholder="Nom" required></div>
         <div class="auth-input-group"><i class='bx bx-user' aria-hidden="true"></i><input type="text" id="regFirstName" placeholder="Prénom" required></div>
         <div class="auth-input-group"><i class='bx bx-id-card' aria-hidden="true"></i><input type="text" id="regMatricule" placeholder="Matricule" required></div>
@@ -2788,7 +2789,7 @@ $('registerForm').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Inscription...';
   try {
-    const { error } = await supabaseClient.auth.signUp({ email, password: pwd, options: { data: { full_name: `${lastName} ${firstName}`, role: 'etudiant', filiere, niveau, matricule } } });
+    const { data: suData, error } = await supabaseClient.auth.signUp({ email, password: pwd, options: { data: { full_name: `${lastName} ${firstName}`, role: 'etudiant', filiere, niveau, matricule, ...(window.RevisioPhotos ? RevisioPhotos.signupData() : {}) } } });
     if (error) {
       const msg = (error.message || '').toLowerCase();
       if (msg.includes('matricule') || msg.includes('not authorized') || msg.includes('whitelist') || msg.includes('non autorisé')) errEl.textContent = 'Ce matricule n\'est pas autorisé à s\'inscrire. Contacte l\'administration.';
@@ -2797,6 +2798,7 @@ $('registerForm').addEventListener('submit', async (e) => {
     } else {
       errEl.style.color = 'var(--green)';
       errEl.textContent = '✅ Inscription réussie !';
+      if (window.RevisioPhotos) RevisioPhotos.afterSignUp(suData, email);
       $('registerForm').reset();
     }
   } catch (err) { errEl.textContent = 'Erreur réseau : ' + err.message; }
@@ -3938,6 +3940,7 @@ async function loadCommunity() {
     const { data, error } = await supabaseClient.from('community_posts').select('*').order('created_at', { ascending: false });
     if (error) { list.innerHTML = `<p style="color:var(--red);text-align:center;padding:20px;">Erreur : ${esc(error.message)}</p>`; return; }
     if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--muted);text-align:center;padding:20px;">Aucun message pour le moment. Soyez le premier à publier !</p>'; return; }
+    const avMap = window.RevisioPhotos ? await RevisioPhotos.loadAvatars(data) : {};
     list.innerHTML = data.map(post => {
       const isAuthor = currentUser && post.user_id === currentUser.id;
       const canDelete = isAdmin || isAuthor;
@@ -3965,7 +3968,7 @@ async function loadCommunity() {
       const replyBtn = !isAuthor ? `<button onclick="startReply('${post.id}', '${post.user_id}', '${esc(post.author_name || 'Anonyme')}')">↩️ Répondre</button>` : '';
       const deleteBtn = canDelete ? `<button class="del" onclick="deleteCommunityPost('${post.id}')">🗑️</button>` : '';
       return `<div class="chat-msg ${isAuthor ? 'is-mine' : ''}">
-        <div class="chat-msg-header"><span class="chat-msg-author">${esc(post.author_name || 'Anonyme')}</span><span class="chat-msg-date">${window.rvChatTime ? rvChatTime(post.created_at) : date}</span></div>
+        <div class="chat-msg-header"><span class="chat-msg-who">${window.RevisioPhotos ? RevisioPhotos.avatarHtml(post.user_id, post.author_name, avMap) : ''}<span class="chat-msg-author">${esc(post.author_name || 'Anonyme')}</span></span><span class="chat-msg-date">${window.rvChatTime ? rvChatTime(post.created_at) : date}</span></div>
         ${replyContext}${contentHtml}${attachmentHtml}
         <div class="chat-msg-actions">${replyBtn}${deleteBtn}</div></div>`;
     }).join('');
