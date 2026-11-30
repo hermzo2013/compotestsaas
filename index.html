@@ -2418,7 +2418,7 @@ window.loadModule = loadModule;
 (async function initResume() {
   try {
     const RQ = await loadModule('resume-quiz', 'ResumeQuiz');
-    if (RQ.hasPending()) RQ.showBanner();
+    if (RQ.sync) await RQ.sync(); else if (RQ.hasPending()) RQ.showBanner();
   } catch (e) {}
 })();
 
@@ -2720,7 +2720,7 @@ function handleSession(session) {
     (async () => {
       try {
         const RQ = await loadModule('resume-quiz', 'ResumeQuiz');
-        if (RQ.hasPending()) RQ.showBanner();
+        if (RQ.sync) await RQ.sync(); else if (RQ.hasPending()) RQ.showBanner();
       } catch (e) {}
     })();
     communityPoller.start(currentUser.id); // vérification immédiate puis sondage contrôlé (voir bloc COMMUNITY POLLING)
@@ -3412,7 +3412,8 @@ let libraryState = { page: 1, hasMore: false, total: 0, loadingMore: false, auto
 
 async function fetchLibraryPage(page) {
   const bust = window.__quizzesDirty ? `&_=${Date.now()}` : '';
-  const data = await fetchWithAuth(`/api/quizzes?page=${page}&limit=${LIBRARY_PAGE_SIZE}${bust}`, null, 'GET');
+  // Admin : liste complète (quiz masqués inclus, pour pouvoir les réactiver) ; étudiants : uniquement les quiz actifs.
+  const data = await fetchWithAuth(`${isAdmin ? '/api/admin/quizzes' : '/api/quizzes'}?page=${page}&limit=${LIBRARY_PAGE_SIZE}${bust}`, null, 'GET');
   window.__quizzesDirty = false;
   return data;
 }
@@ -5245,7 +5246,7 @@ function qpqAdvance(auto) {
 $('examQuitBtn').addEventListener('click', () => {
   if(!examState) return;
   
-  let confirmMsg = 'Quitter ? Les réponses seront perdues.';
+  let confirmMsg = 'Quitter ? Ta progression est sauvegardée (24 h) : tu pourras reprendre avec le bandeau « Reprendre ».';
   if (examState.mode === 'exam') {
     confirmMsg = examState.qpq
       ? "⚠️ Mode QPQ : les blocs déjà validés ne pourront pas être repris. Voulez-vous vraiment quitter ?"
@@ -6153,6 +6154,7 @@ $('scoreHomeBtn').addEventListener('click', () => closeExamView());
 <script src="/profile.js" defer></script>
 <script src="/community-page.js" defer></script>
 <script src="/photos.js" defer></script>
+<script src="/library-extra.js" defer></script>
 <script src="/a11y.js" defer></script>
 <script src="/consent.js" defer></script>
 </body></html>

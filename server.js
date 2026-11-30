@@ -213,7 +213,7 @@ const PUBLIC_FILES = new Set([
   'favicon.png', 'favicon.ico', 'site.png', 'og-image.png', 'Revisio.apk',
   'a11y.js', 'admin-extras.js', 'community-voice.js', 'consent.js', 'dark-mode.js', 'download-android.js',
   'global-search.js', 'pdf-export.js', 'progress.js', 'push-client.js', 'question-comments.js',
-  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js'
+  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'library-extra.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js'
 ]);
 const PUBLIC_DIRS = ['icons/', 'public/'];
 function isPublicAsset(reqPath) {
@@ -311,24 +311,29 @@ function requireAdmin(req, res, next) {
 // ==========================================
 // ROUTES PUBLIQUES (SANS AUTHENTIFICATION)
 // ==========================================
-const QUIZ_CACHE_TTL = 5 * 60 * 1000;
+const QUIZ_CACHE_TTL = 60 * 1000;   // 1 min (avant : 5 min) ; le cache est de toute façon vidé à chaque création / modification / suppression
 const quizCache = new Map();
 const invalidateQuizCache = () => quizCache.clear();
 
-async function fetchQuizzes({ page, limit }) {
-  const key = limit ? `${page}:${limit}` : 'all';
+async function fetchQuizzes({ page, limit, includeInactive = false }) {
+  const key = (includeInactive ? 'adm:' : '') + (limit ? `${page}:${limit}` : 'all');
   const hit = quizCache.get(key);
   if (hit && Date.now() - hit.at < QUIZ_CACHE_TTL) return hit.body;
   const base = process.env.SUPABASE_URL.replace(/\/$/, '');
   const paginated = Boolean(limit);
-  const qs = 'select=*&order=created_at.desc' + (paginated ? `&limit=${limit}&offset=${(page - 1) * limit}` : '');
-  const response = await fetch(`${base}/rest/v1/quizzes?${qs}`, {
+  const page_qs = paginated ? `&limit=${limit}&offset=${(page - 1) * limit}` : '';
+  const get = (onlyActive) => fetch(`${base}/rest/v1/quizzes?select=*&order=created_at.desc${onlyActive ? '&is_active=eq.true' : ''}${page_qs}`, {
     headers: {
       apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
       Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
       ...(paginated ? { Prefer: 'count=exact' } : {})
     }
   });
+  // Public : uniquement les quiz actifs. Admin (includeInactive) : tous, avec le champ is_active.
+  let response = await get(!includeInactive);
+  if (!response.ok && !includeInactive && response.status === 400 && /is_active/.test(await response.clone().text())) {
+    response = await get(false);   // colonne is_active pas encore créée (supabase-quizzes-active.sql non exécuté) : on ne casse pas la bibliothèque
+  }
   if (!response.ok) throw new Error('Erreur Supabase GET');
   const data = await response.json();
   let body = { quizzes: data };
@@ -347,7 +352,9 @@ app.get('/api/quizzes', validate(quizzesQuerySchema, 'query', 'Paramètres de pa
     const { page, limit } = req.query;
     const paginated = page !== undefined || limit !== undefined;
     const body = await fetchQuizzes(paginated ? { page: page || 1, limit: limit || 20 } : {});
-    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=60');
+    // « no-cache » : le navigateur revalide à chaque appel (réponse 304 légère si rien n'a changé). Avant : max-age=300 → un quiz ajouté
+    // n'apparaissait chez les utilisateurs connectés qu'après 5 min, quoi qu'ils fassent.
+    res.set('Cache-Control', 'no-cache');
     res.json(body);
   } catch (e) {
     logger.error({ err: e.message }, 'GET /api/quizzes');
@@ -738,6 +745,40 @@ async function updateQuiz(req, res, label) {
 }
 app.patch('/api/quizzes/:id', quizWriteLimiter, requireAdmin, validate(quizIdParam, 'params'), validate(updateQuizSchema), (req, res) => updateQuiz(req, res, 'PATCH'));
 app.put('/api/quizzes/:id', quizWriteLimiter, requireAdmin, validate(quizIdParam, 'params'), validate(updateQuizSchema), (req, res) => updateQuiz(req, res, 'PUT'));
+
+// Liste complète pour l'administrateur : quiz actifs ET désactivés (champ is_active).
+app.get('/api/admin/quizzes', requireAdmin, validate(quizzesQuerySchema, 'query', 'Paramètres de pagination invalides (page ≥ 1, limite de 1 à 100).'), async (req, res) => {
+  try {
+    const { page, limit } = req.query;
+    const paginated = page !== undefined || limit !== undefined;
+    const body = await fetchQuizzes({ includeInactive: true, ...(paginated ? { page: page || 1, limit: limit || 20 } : {}) });
+    res.set('Cache-Control', 'no-store');
+    res.json(body);
+  } catch (e) { logger.error({ err: e.message }, 'GET /api/admin/quizzes'); res.status(500).json({ error: e.message }); }
+});
+
+// Désactiver / réactiver un quiz sans le supprimer (is_active = false → absent de la bibliothèque des étudiants).
+app.patch('/api/quizzes/:id/active', quizWriteLimiter, requireAdmin, validate(quizIdParam, 'params'), async (req, res) => {
+  if (typeof req.body?.is_active !== 'boolean') return res.status(400).json({ error: 'is_active (true/false) requis.' });
+  try {
+    const base = process.env.SUPABASE_URL.replace(/\/$/, '');
+    const response = await fetch(`${base}/rest/v1/quizzes?id=eq.${req.params.id}`, {
+      method: 'PATCH',
+      headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+      body: JSON.stringify({ is_active: req.body.is_active })
+    });
+    if (!response.ok) {
+      const err = await response.text();
+      if (/is_active/.test(err)) return res.status(500).json({ error: 'Colonne is_active absente : exécute supabase-quizzes-active.sql dans Supabase.' });
+      throw new Error(`Erreur Supabase PATCH: ${err}`);
+    }
+    const data = await response.json();
+    if (!data.length) return res.status(404).json({ error: 'Quiz introuvable.' });
+    invalidateQuizCache();
+    logger.info({ admin: req.user.id, quiz: req.params.id, is_active: req.body.is_active }, 'quiz activé/désactivé');
+    res.json({ quiz: data[0] });
+  } catch (e) { logger.error({ err: e.message }, 'PATCH /api/quizzes/:id/active'); res.status(500).json({ error: e.message }); }
+});
 
 app.delete('/api/quizzes/:id', quizWriteLimiter, requireAdmin, validate(quizIdParam, 'params'), async (req, res) => {
   try {

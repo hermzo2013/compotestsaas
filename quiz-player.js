@@ -266,6 +266,10 @@
     clearTimeout(saveT);
     if (now) go(); else saveT = setTimeout(go, 400);
   }
+  /* Fermeture du navigateur / de l'app, changement d'application : le délai de 400 ms ci-dessus ne doit pas faire perdre le dernier clic. */
+  function flushNow() { try { if (ST && ST.phase === 'quiz') persist(true); } catch (e) {} }
+  window.addEventListener('pagehide', flushNow);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushNow(); });
 
   function toast(msg) {
     var old = document.getElementById('qpToast'); if (old) old.remove();
