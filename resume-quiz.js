@@ -133,15 +133,121 @@
     banner.querySelector('.resume-dismiss').onclick = () => {   // « Ignorer » = abandon volontaire : la sauvegarde est supprimée
       clear(first.quizId);
       banner.style.display = 'none';
-      showBanner();
+      refreshUI();      // met aussi à jour la section « En cours » de l'historique
     };
   }
 
   /* À appeler à l'ouverture / à la connexion : récupère d'abord le cloud, puis affiche le bandeau s'il y a quelque chose à reprendre. */
   async function sync() {
     try { await pull(); } catch (e) {}
-    if (hasPending()) showBanner();
+    refreshUI();
   }
 
-  window.ResumeQuiz = { save, load, clear, hasPending, list, showBanner, sync, pull, flush };
+  /* ---------- progression d'une sauvegarde (affichage) ---------- */
+  function isAnswered(a) { return a !== null && a !== undefined && a !== '' && (!Array.isArray(a) || a.length > 0); }
+  function progressOf(st) {
+    const total = Array.isArray(st.questions) ? st.questions.length : (Array.isArray(st.answers) ? st.answers.length : 0);
+    const n = Array.isArray(st.answers) ? st.answers.filter(isAnswered).length : 0;
+    const q = (Number.isInteger(st.currentIndex) ? st.currentIndex : 0) + 1;
+    return { total: total, answered: n, q: total ? Math.min(q, total) : q };
+  }
+  function ago(ts) {
+    const m = Math.round((Date.now() - ts) / 60000);
+    return m < 1 ? "à l'instant" : m < 60 ? 'il y a ' + m + ' min' : 'il y a ' + Math.round(m / 60) + ' h';
+  }
+
+  /* ---------- Lancer un quiz qui a une sauvegarde : « Reprendre ou Recommencer à zéro ? » ---------- */
+  function askResume(st) {
+    return new Promise(function (resolve) {
+      const old = document.getElementById('rvResumeAsk'); if (old) old.remove();
+      const p = progressOf(st);
+      const o = document.createElement('div');
+      o.id = 'rvResumeAsk'; o.className = 'rv-ask'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Quiz déjà commencé');
+      o.innerHTML = '<div class="rv-ask-box"><h3>⏸️ Quiz déjà commencé</h3>' +
+        '<p><b>' + esc(st.title || 'Quiz') + '</b><br>Question ' + p.q + (p.total ? '/' + p.total : '') + ' · ' + p.answered + ' réponse(s) sauvegardée(s) · ' + esc(ago(st.savedAt)) + '</p>' +
+        '<button type="button" data-c="resume" class="rv-ask-main">▶ Reprendre où j\u2019en étais</button>' +
+        '<button type="button" data-c="restart">↺ Recommencer à zéro</button>' +
+        '<button type="button" data-c="cancel" class="rv-ask-ghost">Annuler</button></div>';
+      const done = function (c) { document.removeEventListener('keydown', onKey); o.remove(); resolve(c); };
+      const onKey = function (e) { if (e.key === 'Escape') done('cancel'); };
+      o.addEventListener('click', function (e) { const b = e.target.closest('[data-c]'); if (b) done(b.getAttribute('data-c')); else if (e.target === o) done('cancel'); });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(o);
+      const f = o.querySelector('.rv-ask-main'); if (f) f.focus();
+    });
+  }
+  let guardBusy = false;
+  function installGuard() {
+    if (typeof window.startExam !== 'function' || window.startExam.__rvGuard) return;
+    const orig = window.startExam;
+    const guarded = function (quiz, options) {
+      try {
+        options = options || { mode: 'training' };
+        if (!options.resume && quiz && quiz.id && !guardBusy) {      // la reprise elle-même (options.resume) passe sans question
+          const st = lsGet(quiz.id);
+          if (st) {
+            guardBusy = true;
+            askResume(st).then(function (c) {
+              guardBusy = false;
+              if (c === 'resume') { if (window.openResumeQuiz) window.openResumeQuiz(st); }
+              else if (c === 'restart') { clear(quiz.id); refreshUI(); orig.call(window, quiz, options); }
+            });
+            return true;
+          }
+        }
+      } catch (e) { guardBusy = false; }
+      return orig.apply(this, arguments);
+    };
+    guarded.__rvGuard = true;
+    window.startExam = guarded;
+  }
+
+  /* ---------- Historique : section « En cours » avec « Continuer » ---------- */
+  function renderInProgress() {
+    const list = document.getElementById('historyList'); if (!list || !list.parentNode) return;
+    let host = document.getElementById('rvInProgress');
+    const items = lsList();
+    if (!items.length) { if (host) host.remove(); return; }
+    if (!host) {
+      host = document.createElement('div'); host.id = 'rvInProgress'; host.className = 'rv-inprogress';
+      list.parentNode.insertBefore(host, list);
+      host.addEventListener('click', function (e) {
+        const c = e.target.closest('[data-rq-continue]');
+        if (c) { const st = lsGet(c.getAttribute('data-rq-continue')); if (st && window.openResumeQuiz) window.openResumeQuiz(st); else refreshUI(); return; }
+        const d = e.target.closest('[data-rq-drop]');
+        if (d && window.confirm('Abandonner ce quiz en cours ? Ta progression sera supprimée.')) { clear(d.getAttribute('data-rq-drop')); refreshUI(); }
+      });
+    }
+    host.innerHTML = '<h2 class="rv-ip-title">⏸️ En cours</h2>' + items.map(function (st) {
+      const p = progressOf(st);
+      return '<div class="rv-ip-card"><div class="rv-main"><div class="rv-title">' + esc(st.title || 'Quiz') + '</div>' +
+        '<div class="rv-sub">Question ' + p.q + (p.total ? '/' + p.total : '') + ' · ' + p.answered + ' réponse(s) · ' + esc(ago(st.savedAt)) + '</div></div>' +
+        '<button type="button" class="rv-btn" data-rq-continue="' + esc(st.quizId) + '">▶ Continuer</button>' +
+        '<button type="button" class="rv-mini" data-rq-drop="' + esc(st.quizId) + '" title="Abandonner" aria-label="Abandonner ce quiz">🗑️</button></div>';
+    }).join('');
+  }
+  /* Bandeau + section « En cours » : à rappeler dès que les sauvegardes changent (sortie d'un quiz, reprise, abandon, synchro). */
+  function refreshUI() { try { showBanner(); } catch (e) {} try { renderInProgress(); } catch (e) {} }
+
+  function initUI() {
+    installGuard();
+    refreshUI();
+    /* Sortie du nouveau joueur (« Quitter » ou fin) : sa racine .qp-root disparaît du DOM → on met à jour le bandeau et l'historique */
+    new MutationObserver(function (muts) {
+      for (const m of muts) for (const n of m.removedNodes) { if (n.nodeType === 1 && n.classList && n.classList.contains('qp-root')) { setTimeout(refreshUI, 50); return; } }
+    }).observe(document.body, { childList: true });
+    /* Ancien joueur */
+    if (typeof window.closeExamView === 'function' && !window.closeExamView.__rv) {
+      const origClose = window.closeExamView;
+      const wrapped = function () { const r = origClose.apply(this, arguments); setTimeout(refreshUI, 50); return r; };
+      wrapped.__rv = true; window.closeExamView = wrapped;
+    }
+    /* Ouverture de l'onglet Historique */
+    const tab = document.getElementById('tab-history');
+    if (tab) new MutationObserver(function () { if (!tab.classList.contains('hide')) renderInProgress(); }).observe(tab, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('storage', function (e) { if (e.key && e.key.indexOf(PREFIX) === 0) refreshUI(); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initUI); else initUI();
+
+  window.ResumeQuiz = { save, load, clear, hasPending, list, showBanner, sync, pull, flush, refreshUI, renderInProgress, askResume };
 })();

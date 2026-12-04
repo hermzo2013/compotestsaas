@@ -516,3 +516,23 @@ html.dark .community-page .cp-composer .community-chat-textarea{background:#1E29
 .rv-hidden-badge{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:10px;background:#FEF3C7;color:#92400E;font-size:11px;font-weight:800;vertical-align:middle}
 html.dark .rv-hidden-badge{background:#78350F;color:#FDE68A}
 .rv-active-btn{touch-action:manipulation}
+
+/* ============================================================================
+   16. TÉLÉCHARGEMENT DE COURS (progression) + REPRISE DE QUIZ (question, « En cours »)
+   ============================================================================ */
+.rv-dl-toast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:9500;margin:0 auto;max-width:440px;padding:10px 14px;border-radius:12px;background:#111827;color:#fff;font-size:13.5px;line-height:1.35;box-shadow:0 6px 24px rgba(0,0,0,.3);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s}
+.rv-dl-toast.show{opacity:1;transform:none}
+.rv-dl-bar{display:none;height:5px;margin-top:8px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
+.rv-dl-bar i{display:block;height:100%;width:0;background:#34D399;transition:width .15s}
+.rv-ask{position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.rv-ask-box{width:100%;max-width:380px;background:var(--rv-card,#fff);color:var(--rv-ink,#111827);border-radius:18px;padding:18px 18px 14px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.rv-ask-box h3{margin:0 0 8px;font-size:18px}.rv-ask-box p{margin:0 0 12px;font-size:14px;line-height:1.45;color:var(--rv-sub,#4B5563)}
+.rv-ask-box button{display:block;width:100%;min-height:46px;margin-top:8px;border-radius:12px !important;font-size:15px;font-weight:700;cursor:pointer;touch-action:manipulation}
+.rv-ask-box .rv-ask-main{background:var(--blue-btn,#047857) !important;color:#fff !important;border:0 !important}
+.rv-ask-box button:not(.rv-ask-main):not(.rv-ask-ghost){background:transparent !important;color:var(--blue,#065F46) !important;border:2px solid var(--blue-btn,#047857) !important}
+.rv-ask-box .rv-ask-ghost{background:transparent !important;color:var(--rv-sub,#6B7280) !important;border:0 !important;font-weight:600}
+.rv-inprogress{margin:0 0 16px;padding:10px 12px;border-radius:14px;background:rgba(4,120,87,.08);border:1px solid rgba(4,120,87,.25)}
+.rv-ip-title{margin:0 0 8px;font-size:16px}
+.rv-ip-card{display:flex;align-items:center;gap:10px;padding:8px 0}
+.rv-ip-card + .rv-ip-card{border-top:1px solid var(--line,#E5E7EB)}
+.rv-ip-card .rv-main{flex:1;min-width:0}
