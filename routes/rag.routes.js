@@ -3,6 +3,7 @@
  *
  *   POST   /api/tutor/ask                      (connecté)  { question } → { answer, refused, sources[] }
  *   POST   /api/admin/kb/ingest                (admin)     { doc_id, title, text, source_url? }
+ *   POST   /api/admin/kb/preview-chunks        (admin)     { text } → découpage qui SERAIT appliqué (rien n'est stocké, aucun appel IA)
  *   GET    /api/admin/kb/docs                  (admin)
  *   DELETE /api/admin/kb/docs/:docId           (admin)
  *   GET    /api/admin/kb/unanswered?status=    (admin)
@@ -14,6 +15,7 @@
 import express from 'express';
 import { z } from 'zod';
 import { childLogger } from '../logger.js';
+import { chunkText, chunkStats } from '../services/rag/chunker.js';
 import { askTutor, ingestDocument, listDocuments, deleteDocument, listUnanswered, setUnansweredStatus, deleteUnanswered } from '../services/rag/rag-service.js';
 
 const log = childLogger('rag-routes');
@@ -26,6 +28,7 @@ const IngestSchema = z.object({
   text: z.string().min(20).max(80000),
   source_url: z.string().trim().max(500).regex(/^https?:\/\/\S+$/i).nullable().optional().or(z.literal(''))
 });
+const PreviewSchema = z.object({ text: z.string().min(1).max(80000) });
 const StatusSchema = z.object({ status: z.enum(['open', 'resolved']) });
 
 export function createRagRouter({ requireAdmin, limiter }) {
@@ -60,6 +63,14 @@ export function createRagRouter({ requireAdmin, limiter }) {
       const r = await ingestDocument({ docId: p.data.doc_id, title: p.data.title, text: p.data.text, sourceUrl: p.data.source_url || null });
       res.json({ ok: true, ...r });
     } catch (e) { fail(res, e, 'kb/ingest'); }
+  });
+
+  /* Découpage intelligent (paragraphes, ~512 tokens, overlap 12 %, listes/tableaux entiers) : permet de vérifier un document avant de l'ajouter. */
+  router.post('/admin/kb/preview-chunks', requireAdmin, adminLimiter, (req, res) => {
+    const p = PreviewSchema.safeParse(req.body);
+    if (!p.success) return bad(res, p);
+    const chunks = chunkText(p.data.text);
+    res.json({ stats: chunkStats(chunks), chunks: chunks.map((c, i) => ({ index: i, chars: c.length, text: c })) });
   });
 
   router.get('/admin/kb/docs', requireAdmin, adminLimiter, async (_req, res) => {

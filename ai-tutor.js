@@ -156,6 +156,25 @@
     });
     return pdfPromise;
   }
+  /* Reconstruit le texte d'une page en gardant la STRUCTURE dont le découpage a besoin :
+     - saut de ligne quand l'ordonnée change ;
+     - ligne vide (= nouveau paragraphe) quand l'interligne dépasse 1,6× l'interligne habituel ;
+     - 3 espaces quand deux morceaux d'une même ligne sont très éloignés (colonnes d'un tableau). */
+  function pageToText(items) {
+    var lines = [], cur = null, prevEnd = 0;
+    items.forEach(function (it) {
+      if (!it.str || !it.str.trim()) return;
+      var y = it.transform ? it.transform[5] : 0, x = it.transform ? it.transform[4] : 0, h = it.height || 10;
+      if (!cur || Math.abs(y - cur.y) > Math.max(2, h * 0.3)) { cur = { y: y, t: '' }; lines.push(cur); prevEnd = x; }
+      var gap = x - prevEnd;
+      cur.t += (cur.t ? (gap > h * 1.5 ? '   ' : (/\s$/.test(cur.t) || /^\s/.test(it.str) ? '' : ' ')) : '') + it.str;
+      prevEnd = x + (it.width || 0);
+    });
+    var gaps = [];
+    for (var i = 1; i < lines.length; i++) gaps.push(Math.abs(lines[i - 1].y - lines[i].y));
+    var sorted = gaps.slice().sort(function (a, b) { return a - b; }), median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+    return lines.map(function (l, i) { return (i && median && gaps[i - 1] > median * 1.6 ? '\n' : '') + (i ? '\n' : '') + l.t.replace(/[ \t]+$/, ''); }).join('');
+  }
   async function extractText(file, onProgress) {
     var name = (file.name || '').toLowerCase();
     if (/\.(txt|md)$/.test(name) || file.type === 'text/plain') return await file.text();
@@ -165,7 +184,7 @@
       var out = [];
       for (var p = 1; p <= pdf.numPages; p++) {
         var page = await pdf.getPage(p), content = await page.getTextContent();
-        out.push(content.items.map(function (it) { return it.str + (it.hasEOL ? '\n' : ''); }).join(' '));
+        out.push(pageToText(content.items));
         if (onProgress) onProgress(p, pdf.numPages);
       }
       return out.join('\n\n');
@@ -176,7 +195,7 @@
     var parts = [], i = 0;
     while (i < text.length) {
       var end = Math.min(i + PART_CHARS, text.length);
-      if (end < text.length) { var cut = text.lastIndexOf('\n', end); if (cut > i + PART_CHARS * 0.5) end = cut; }
+      if (end < text.length) { var cut = text.lastIndexOf('\n\n', end); if (cut <= i + PART_CHARS * 0.5) cut = text.lastIndexOf('\n', end); if (cut > i + PART_CHARS * 0.5) end = cut; }
       parts.push(text.slice(i, end)); i = end;
     }
     return parts;
@@ -227,13 +246,13 @@
       kbMsg('Lecture du fichier…');
       var text = (await extractText(file, function (p, n) { kbMsg('Lecture du PDF : page ' + p + '/' + n + '…'); })).replace(/\u0000/g, '').trim();
       if (text.length < 20) throw new Error('Aucun texte trouvé (PDF scanné ? il faut un PDF avec texte sélectionnable).');
-      var parts = splitParts(text), docId = uuid(), chunks = 0, embedded = 0;
+      var parts = splitParts(text), docId = uuid(), chunks = 0, embedded = 0, avg = 0;
       for (var i = 0; i < parts.length; i++) {
         kbMsg('Indexation… partie ' + (i + 1) + '/' + parts.length);
         var r = await api('/api/admin/kb/ingest', { method: 'POST', body: { doc_id: docId, title: title, text: parts[i], source_url: url || null } });
-        chunks += r.chunks; embedded += r.embedded;
+        chunks += r.chunks; embedded += r.embedded; avg = r.stats ? r.stats.avgChars : avg;
       }
-      kbMsg('✅ « ' + title + ' » ajouté : ' + chunks + ' passages' + (embedded < chunks ? ' (recherche par mots-clés : embeddings indisponibles)' : '') + '.');
+      kbMsg('✅ « ' + title + ' » ajouté : ' + chunks + ' blocs (≈ ' + avg + ' caractères en moyenne)' + (embedded < chunks ? ' (recherche par mots-clés : embeddings indisponibles)' : '') + '.');
       $('kbFile').value = ''; $('kbTitle').value = ''; $('kbUrl').value = '';
       refreshKb();
     } catch (e) { kbMsg('⚠️ ' + e.message, true); }
@@ -274,5 +293,5 @@
   /* ====================== Démarrage ====================== */
   function init() { injectCommunityButton(); buildAdminTab(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts };
+  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText };
 })();

@@ -8,11 +8,20 @@
  *   1. Aucun extrait assez pertinent → on NE contacte PAS l'IA : réponse de refus exacte + question enregistrée.
  *   2. Prompt système strict (texte imposé), température 0, extraits présentés comme DONNÉES (pas comme instructions).
  *   3. Si l'IA répond par le refus (ou n'en respecte pas le format), la réponse renvoyée est le refus exact + question enregistrée.
+ *
+ * Chaîne complète d'une question :
+ *   politesse ? (conversation.js, aucun appel réseau) → recherche HYBRIDE vectoriel + plein texte, fusion RRF (SQL match_knowledge_base,
+ *   ou repli JS) → RERANKING par mots-clés (ranking.js, 3-4 passages gardés) → IA avec prompt strict → sources citées.
  */
 import { loadAiConfig } from '../ai/ai-config.js';
 import { runTask } from '../ai/ai-router.js';
 import { createProvider } from '../ai/providers/index.js';
 import { childLogger } from '../../logger.js';
+import { chunkText, chunkStats } from './chunker.js';
+import { detectConversational, REPLIES, isCannedReply } from './conversation.js';
+import { rerank, rrfFuse } from './ranking.js';
+
+export { chunkText, chunkStats };       // le découpage vit dans chunker.js (fonction pure, testable)
 
 const log = childLogger('rag');
 
@@ -22,6 +31,15 @@ const SYSTEM_PROMPT =
   "Tu es un assistant pédagogique. Tu dois répondre UNIQUEMENT en te basant sur les extraits fournis. " +
   "Si les extraits ne contiennent pas la réponse, réponds EXACTEMENT : '" + REFUSAL + "' " +
   "Tu ne dois JAMAIS utiliser tes connaissances générales.";
+
+/* Filet de sécurité : la politesse est normalement traitée avant l'IA (conversation.js), mais si un message passe quand même, l'IA connaît les 3 réponses. */
+const SYSTEM_PROMPT_CONVERSATION =
+  "\n\nExceptions conversationnelles (les SEULES autorisées, sans utiliser les extraits) :" +
+  "\n- Si le message est uniquement une salutation (bonjour, salut, bonsoir, coucou, hello, hey…), réponds EXACTEMENT : '" + REPLIES.greeting + "'" +
+  "\n- Si le message est uniquement un remerciement ou un acquiescement (merci, c'est clair, super, génial, parfait…), réponds EXACTEMENT : '" + REPLIES.thanks + "'" +
+  "\n- Si l'étudiant demande qui tu es, ce que tu fais ou à quoi tu sers, réponds EXACTEMENT : '" + REPLIES.identity + "'" +
+  "\nDès que le message contient une vraie question, ces exceptions ne s'appliquent plus : réponds uniquement à partir des extraits, ou par la phrase de refus. " +
+  "Ne réponds jamais à une question de culture générale, d'actualité, de calcul ou de programmation qui n'est pas dans les extraits.";
 
 const SYSTEM_PROMPT_FORMAT =
   "\n\nRègles de forme : réponds en français, de façon claire et concise. " +
@@ -33,10 +51,9 @@ const SYSTEM_PROMPT_FORMAT =
 const EMBED_MODEL = () => process.env.RAG_EMBED_MODEL || 'gemini-embedding-001';
 const EMBED_DIM = 768;                                                  // doit correspondre à vector(768) dans le SQL
 const MIN_SIMILARITY = () => Number(process.env.RAG_MIN_SIMILARITY) || 0.6;   // cosinus : en dessous, le passage est jugé hors sujet
-const MIN_FTS_RANK = () => Number(process.env.RAG_MIN_FTS_RANK) || 0.05;
-const TOP_K = 5;
-const CHUNK_SIZE = 900;
-const CHUNK_OVERLAP = 150;
+const CANDIDATE_MIN_SIMILARITY = () => Number(process.env.RAG_CANDIDATE_MIN_SIMILARITY) || 0.5;  // seuil large pour les candidats ; le reranking applique le seuil final
+const CANDIDATES = 10;                                                  // passages récupérés avant reranking
+const RERANK_TOP = () => Math.min(Math.max(Number(process.env.RAG_RERANK_TOP) || 4, 3), 4);   // 3 ou 4 passages envoyés à l'IA
 
 /* ---------------- Supabase REST (clé service_role, côté serveur uniquement) ---------------- */
 function sbBase() { return String(process.env.SUPABASE_URL || '').replace(/\/$/, ''); }
@@ -59,32 +76,6 @@ async function rest(path, { method = 'GET', body, prefer } = {}) {
     throw new Error(`Supabase : ${String(msg).slice(0, 300)}`);
   }
   return json;
-}
-
-/* ---------------- Découpage en morceaux ---------------- */
-/** Découpe un texte en morceaux d'environ `size` caractères, en coupant de préférence sur un paragraphe, puis une phrase, puis un espace. */
-export function chunkText(raw, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
-  const text = String(raw || '').replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-  if (!text) return [];
-  if (text.length <= size) return [text];
-  const chunks = [];
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(start + size, text.length);
-    if (end < text.length) {
-      const window = text.slice(start, end);
-      const floor = Math.floor(size * 0.5);                             // ne pas couper trop tôt
-      const cut = Math.max(window.lastIndexOf('\n\n'), window.lastIndexOf('. '), window.lastIndexOf('.\n'), window.lastIndexOf('? '), window.lastIndexOf('! '), window.lastIndexOf('; '));
-      const sp = window.lastIndexOf(' ');
-      if (cut >= floor) end = start + cut + 1;
-      else if (sp >= floor) end = start + sp;
-    }
-    const piece = text.slice(start, end).trim();
-    if (piece.length >= 20) chunks.push(piece);
-    if (end >= text.length) break;
-    start = Math.max(end - overlap, start + 1);                        // chevauchement : une idée à cheval sur 2 morceaux reste retrouvable
-  }
-  return chunks;
 }
 
 /* ---------------- Embeddings (Gemini) ---------------- */
@@ -150,7 +141,7 @@ export async function ingestDocument({ docId, title, text, sourceUrl = null }) {
     embedding: vectors ? toPgVector(vectors[i]) : null
   }));
   for (let i = 0; i < rows.length; i += 100) await rest('ai_knowledge_base', { method: 'POST', body: rows.slice(i, i + 100), prefer: 'return=minimal' });
-  return { docId, chunks: rows.length, embedded: vectors ? rows.length : 0 };
+  return { docId, chunks: rows.length, embedded: vectors ? rows.length : 0, stats: chunkStats(chunks) };
 }
 
 export async function listDocuments() {
@@ -174,21 +165,45 @@ function ftsQuery(question) {
   return uniq.length ? uniq.join(' | ') : null;
 }
 
-/** @returns {Promise<{chunks:Array, mode:'vector'|'fulltext'|'none'}>} */
-export async function retrieve(question) {
-  const vecs = await embedTexts([question], 'RETRIEVAL_QUERY');
-  if (vecs) {
-    const rows = await rest('rpc/kb_match', { method: 'POST', body: { query_embedding: toPgVector(vecs[0]), match_count: TOP_K, min_similarity: MIN_SIMILARITY() } });
-    if (Array.isArray(rows) && rows.length) return { chunks: rows, mode: 'vector' };
+/** Repli si le script SQL hybride n'est pas encore exécuté : deux requêtes (kb_match + kb_search_fts) fusionnées en RRF côté JS. */
+async function legacyCandidates(question, emb) {
+  const lists = [];
+  if (emb) {
+    const v = await rest('rpc/kb_match', { method: 'POST', body: { query_embedding: emb, match_count: CANDIDATES * 2, min_similarity: CANDIDATE_MIN_SIMILARITY() } });
+    lists.push(Array.isArray(v) ? v : []);
   }
-  // Repli (ou complément si le vectoriel ne trouve rien) : recherche plein texte française
   const q = ftsQuery(question);
   if (q) {
-    const rows = await rest('rpc/kb_search_fts', { method: 'POST', body: { query_text: q, match_count: TOP_K } });
-    const good = (Array.isArray(rows) ? rows : []).filter((r) => Number(r.rank) >= MIN_FTS_RANK());
-    if (good.length) return { chunks: good, mode: 'fulltext' };
+    const f = await rest('rpc/kb_search_fts', { method: 'POST', body: { query_text: q, match_count: CANDIDATES * 2 } });
+    lists.push(Array.isArray(f) ? f : []);
   }
-  return { chunks: [], mode: 'none' };
+  return rrfFuse(lists).slice(0, CANDIDATES);
+}
+
+/**
+ * Recherche hybride + reranking.
+ * @returns {Promise<{chunks:Array, mode:string, candidates:number}>}
+ *   mode : 'hybrid' (SQL) | 'fulltext' (sans embeddings) | 'hybrid-js' (repli) | 'none'
+ */
+export async function retrieve(question) {
+  const vecs = await embedTexts([question], 'RETRIEVAL_QUERY');       // null si Gemini indisponible → plein texte seul
+  const emb = vecs ? toPgVector(vecs[0]) : null;
+  let candidates, mode;
+  try {
+    candidates = await rest('rpc/match_knowledge_base', {
+      method: 'POST',
+      body: { query_text: question, query_embedding: emb, match_count: CANDIDATES, min_similarity: CANDIDATE_MIN_SIMILARITY(), rrf_k: 60, candidate_count: 20 }
+    });
+    mode = emb ? 'hybrid' : 'fulltext';
+  } catch (e) {
+    if (!/match_knowledge_base|PGRST202|Could not find the function/i.test(String(e.message))) throw e;
+    log.warn('match_knowledge_base absente : exécute supabase-ai-tutor-hybrid.sql — repli sur la fusion RRF côté serveur');
+    candidates = await legacyCandidates(question, emb);
+    mode = 'hybrid-js';
+  }
+  candidates = Array.isArray(candidates) ? candidates : [];
+  const chunks = rerank(question, candidates, { top: RERANK_TOP(), minSimilarity: MIN_SIMILARITY() });
+  return { chunks, mode: chunks.length ? mode : 'none', candidates: candidates.length };
 }
 
 /* ---------------- Questions sans réponse ---------------- */
@@ -212,26 +227,30 @@ export async function deleteUnanswered(id) {
 }
 
 /* ---------------- Question d'un étudiant ---------------- */
-const norm = (s) => String(s || '').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
-const isRefusal = (s) => { const n = norm(s); return n.includes('je ne trouve pas cette information dans les cours disponibles') || n === norm(REFUSAL); };
+const norm = (t) => String(t || '').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+const isRefusal = (t) => { const n = norm(t); return n.includes('je ne trouve pas cette information dans les cours disponibles') || n === norm(REFUSAL); };
 
 export async function askTutor({ question, userId }) {
-  const q = String(question || '').trim();
+  // PARTIE 1 : politesse (salutation / merci / identité) → réponse immédiate, ni embeddings, ni recherche, ni appel IA, ni « question sans réponse »
+  const conv = detectConversational(question);
+  if (conv.intent) return { answer: conv.reply, refused: false, sources: [], mode: 'conversation', intent: conv.intent };
+  const q = String(conv.question || question || '').trim();      // salutation éventuelle déjà retirée : « Bonjour, c'est quoi… ? » → « c'est quoi… ? »
+
   const { chunks, mode } = await retrieve(q);
 
-  if (!chunks.length) {                                  // niveau 1 : rien de pertinent → pas d'appel à l'IA
+  if (!chunks.length) {                                  // niveau 1 : rien de pertinent après reranking → pas d'appel à l'IA
     await logUnanswered(q, userId);
     return { answer: REFUSAL, refused: true, sources: [], mode };
   }
 
   const context = chunks.map((c, i) => `[${i + 1}] (Source : ${c.title})\n${c.content}`).join('\n\n---\n\n');
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + SYSTEM_PROMPT_FORMAT + '\n\nEXTRAITS :\n' + context },
+    { role: 'system', content: SYSTEM_PROMPT + SYSTEM_PROMPT_CONVERSATION + SYSTEM_PROMPT_FORMAT + '\n\nEXTRAITS :\n' + context },
     { role: 'user', content: q }
   ];
   const result = await runTask({
     taskName: 'rag_tutor',
-    cachePayload: { q: norm(q), ids: chunks.map((c) => c.id) },     // la clé change si le contenu de la base change
+    cachePayload: { v: 2, q: norm(q), ids: chunks.map((c) => c.id) },   // v2 : prompt modifié ; la clé change aussi si le contenu de la base change
     execute: async (provider, o) => {
       const r = await provider.chat(messages, { temperature: 0, maxTokens: 900, signal: o && o.signal });
       return { answer: r.content, _usage: r.usage, _raw: r.raw };
@@ -244,8 +263,9 @@ export async function askTutor({ question, userId }) {
     await logUnanswered(q, userId);
     return { answer: REFUSAL, refused: true, sources: [], mode };
   }
+  if (isCannedReply(text)) return { answer: text, refused: false, sources: [], mode: 'conversation' };   // l'IA a reconnu une politesse : pas de source
 
-  // Sources réellement citées ([1], [2]…) ; à défaut de citation, on renvoie le passage le plus pertinent
+  // Sources réellement citées ([1], [2]…) ; à défaut de citation, on renvoie le passage le mieux classé
   const cited = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= chunks.length))];
   const used = cited.length ? cited : [1];
   const sources = used.map((n) => ({ n, title: chunks[n - 1].title, source_url: chunks[n - 1].source_url || null }));

@@ -20,14 +20,37 @@ ok('M2 nettoyage Latin-1', () => {
   assert.equal(c('<b>gras</b><br>ligne'), 'gras\nligne');
 });
 
-// Module 1 : découpage en morceaux (fonction extraite telle quelle du service)
-ok('M1 chunkText', () => {
-  const src = read('services/rag/rag-service.js');
-  const body = src.slice(src.indexOf('export function chunkText'), src.indexOf('/* ---------------- Embeddings'));
-  const chunkText = vm.runInNewContext('(' + body.replace('export function', 'function') + ')', { CHUNK_SIZE: 900, CHUNK_OVERLAP: 150 });
-  const text = Array.from({ length: 60 }, (_, i) => `Phrase numero ${i} sur le coeur et les valves.`).join(' ');
-  const ch = chunkText(text);
-  assert.ok(ch.length > 2); assert.ok(ch.every((c) => c.length <= 900));
-  assert.equal(JSON.stringify(chunkText('court')), '["court"]'); assert.equal(JSON.stringify(chunkText('   ')), '[]');
+// Module 1 : découpage intelligent (services/rag/chunker.js) — voir aussi tests/rag-flow.test.mjs
+const { chunkText } = await import('../services/rag/chunker.js');
+const { detectConversational } = await import('../services/rag/conversation.js');
+const { rerank, rrfFuse } = await import('../services/rag/ranking.js');
+ok('M1 chunker : court/vide', () => { assert.equal(JSON.stringify(chunkText('court')), '["court"]'); assert.equal(JSON.stringify(chunkText('   ')), '[]'); });
+ok('M1 chunker : liste et tableau jamais coupés, titre collé, taille ≤ plafond', () => {
+  const para = (i) => `Paragraphe ${i}. ` + Array.from({ length: 9 }, (_, k) => `Le coeur possède quatre cavités et la phrase ${i}-${k} décrit la circulation du sang.`).join(' ');
+  const list = ['Les symptômes sont :', ...Array.from({ length: 12 }, (_, i) => `- symptôme numéro ${i} avec une description assez longue pour occuper de la place`)].join('\n');
+  const table = ['Ion   Valeur   Unité', ...Array.from({ length: 15 }, (_, i) => `Ion${i}   ${130 + i}   mmol/L`)].join('\n');
+  const ch = chunkText(['Chapitre 3', para(1), para(2), list, para(3), table, para(4)].join('\n\n'));
+  assert.ok(ch.length > 2); assert.ok(ch.every((c) => c.length <= 3072));
+  const holders = (re) => ch.filter((c) => re.test(c)).length;
+  assert.equal(holders(/symptôme numéro 0 /), 1); assert.ok(ch.find((c) => /symptôme numéro 0 /.test(c)).includes('symptôme numéro 11'));
+  assert.ok(ch.find((c) => /^Ion0 \| /m.test(c)).includes('Ion14 | 144'));
+  assert.ok(/^Chapitre 3\nParagraphe 1\./.test(ch[0]));
+});
+ok('M1 Partie 1 : politesse détectée sans accent/casse, vraie question non interceptée', () => {
+  assert.equal(detectConversational('BONJOUR !').intent, 'greeting'); assert.equal(detectConversational('c’est clair').intent, 'thanks'); assert.equal(detectConversational('Qu’es-tu ?').intent, 'identity');
+  assert.equal(detectConversational('merci mais c’est quoi la natrémie ?').intent, null);
+  assert.equal(detectConversational('Bonjour, c’est quoi la natrémie ?').question, 'c’est quoi la natrémie ?');
+});
+ok('M1 Partie 2 : RRF et reranking', () => {
+  assert.equal(rrfFuse([[{ id: 'x' }, { id: 'y' }], [{ id: 'y' }, { id: 'z' }]])[0].id, 'y');
+  const c = [{ id: 'a', title: 'Anatomie', content: 'Le coeur est un muscle.', similarity: 0.66, rrf_score: 0.03 }, { id: 'b', title: 'Ionogramme', content: 'La natrémie normale est entre 135 et 145.', similarity: 0.52, rrf_score: 0.028 }];
+  assert.equal(rerank('Quelle est la natrémie normale ?', c)[0].id, 'b'); assert.equal(rerank('Capitale du Japon ?', c.map((x) => ({ ...x, similarity: 0.3 }))).length, 0);
+});
+ok('M1 admin : extraction PDF garde paragraphes et colonnes', () => {
+  const win = { addEventListener() {}, matchMedia() { return {}; } };
+  vm.runInNewContext(read('ai-tutor.js'), { window: win, document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, console });
+  const it = (str, x, y) => ({ str, transform: [1, 0, 0, 1, x, y], height: 10, width: str.length * 5 });
+  const txt = win.AiTutor._pageToText([it('Ligne un', 10, 700), it('suite', 60, 700), it('Ligne deux', 10, 688), it('Nouveau paragraphe', 10, 660), it('Na', 10, 648), it('135-145', 200, 648)]);
+  assert.equal(txt, 'Ligne un suite\nLigne deux\n\nNouveau paragraphe\nNa   135-145');
 });
 console.log(n + ' tests OK');
