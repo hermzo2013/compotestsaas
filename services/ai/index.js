@@ -14,6 +14,7 @@ import { purgeCacheByTask, purgeAllCache } from './ai-cache.js';
 import { generateQuiz } from './tasks/quiz-generation.js';
 import { analyzeDocument } from './tasks/document-analysis.js';
 import { pedagogicalAssistant } from './tasks/pedagogical-assistant.js';
+import { detectSmallTalk } from './smalltalk.js';
 import { explainAnswer } from './tasks/answer-explanation.js';
 import { summarizeCourse } from './tasks/course-summary.js';
 import { analyzeStudentProgress } from './tasks/student-analysis.js';
@@ -37,13 +38,18 @@ export const ai = {
     userId: opts.userId
   }),
 
-  pedagogicalAssistant: (question, context, opts = {}) => runTask({
-    taskName: 'pedagogical_assistant',
-    cachePayload: { question: String(question).slice(0, 2000), ctx: String(context?.course || '').slice(0, 2000) },
-    execute: (provider, o) => pedagogicalAssistant(provider, question, context, o),
-    options: {},
-    userId: opts.userId
-  }),
+  pedagogicalAssistant: (question, context, opts = {}) => {
+    // Salutation / remerciement / « qui es-tu ? » : réponse immédiate, AVANT tout le reste (config IA, cache, quota, fournisseur, recherche).
+    const smalltalk = detectSmallTalk(question);
+    if (smalltalk) return Promise.resolve({ answer: smalltalk.reply, _smalltalk: smalltalk.type, _provider: null, _model: null, _durationMs: 0 });
+    return runTask({
+      taskName: 'pedagogical_assistant',
+      cachePayload: { question: String(question).slice(0, 2000), ctx: String(context?.course || '').slice(0, 2000) },
+      execute: (provider, o) => pedagogicalAssistant(provider, question, context, o),
+      options: {},
+      userId: opts.userId
+    });
+  },
 
   explainAnswer: (payload, opts = {}) => runTask({
     taskName: 'answer_explanation',
