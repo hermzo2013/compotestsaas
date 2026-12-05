@@ -19,6 +19,19 @@ export function extractKeywords(question) {
   return [...new Set(out)];
 }
 
+/** Mots-clés en minuscules, ACCENTS CONSERVÉS (pour construire une requête de recherche plein texte). */
+export function keywordsKeepAccents(question) {
+  const toks = String(question || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const out = [];
+  for (const t of toks) {
+    const n = norm(t);
+    if (/^\d+$/.test(n)) { out.push(t); continue; }
+    if (n.length < 3 || STOP.has(n)) continue;
+    out.push(t);
+  }
+  return [...new Set(out)];
+}
+
 /** « natrémies » → « natremie » : retire le pluriel ; sert de radical pour la comparaison */
 export function stem(t) {
   if (/^\d+$/.test(t)) return t;

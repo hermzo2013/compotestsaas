@@ -20,6 +20,7 @@ import {
 import { createAiRouter } from './routes/ai.routes.js';
 import { createProfileCodesRouter } from './routes/profile-codes.routes.js';
 import { createPdfTempRouters } from './routes/pdf-temp.routes.js';   // Module 2 : PDF → URL temporaire pour l'APK
+import { startKeepAlive } from './services/keepalive.js';               // Optimisation 6 : évite la mise en veille de Render
 import { createRagRouter } from './routes/rag.routes.js';               // Module 1 : assistant « cours uniquement »
 import { ai } from './services/ai/index.js';
 
@@ -852,6 +853,7 @@ export { app, push };
 if (process.env.NODE_ENV !== 'test') {
   app.listen(port, '0.0.0.0', () => {
     logger.info({ port, env: process.env.NODE_ENV || 'development' }, 'Serveur démarré');
+    if (process.env.NODE_ENV === 'production') startKeepAlive({ logger });   // Optimisation 6 : ping /api/health toutes les 10 min
   });
 }
 

@@ -11,6 +11,7 @@
  * une source d'information (le prompt l'interdit) : seuls les extraits des cours comptent.
  */
 import { norm } from './conversation.js';
+import { keywordsKeepAccents } from './ranking.js';
 
 export const HISTORY_MAX = 3;
 
@@ -34,13 +35,62 @@ export function formatHistory(history) {
   return history.map((h) => `Utilisateur : ${h.q}\nAssistant : ${h.a}`).join('\n\n');
 }
 
-/* Heuristique « cette question dépend-elle de ce qui précède ? » : évite un appel IA pour une question déjà complète. */
-const FOLLOW_START = /^(?:et|mais|alors|donc|aussi|ensuite|sinon|qu en est il|y a t il|c est a dire|ca veut dire)(?: |$)/;
-const FOLLOW_REF = /\b(?:il|elle|ils|elles|ca|cela|ceci|celui|celle|ceux|celles|son|sa|ses|leur|leurs|cette|cet|ces|dernier|derniere|meme|precedent|precedente|plus de details|davantage|detaille|developpe|exemple|exemples|resume)\b/;
-export function needsRewrite(question) {
+/* ---------------------------------------------------------------------------------------------------------------
+   OPTIMISATION 1 — Reformulation LOCALE (JS pur, 0 ms, 0 appel IA) + filet de sécurité
+   planRewrite(question, history) décide, sans réseau :
+     • pas d'historique                                   → 'none'  (question telle quelle)
+     • la question porte déjà son sujet                   → 'none'  ex. « Quels sont les risques de l'insolation ? »
+     • question de suivi (pronom, ou ≤ 1 mot-clé)         → 'local' ex. « Et les risques ? » + historique « insolation » → « insolation risques »
+     • FILET DE SÉCURITÉ → 'llm' (appel Gemini, avec délai court) seulement si :
+         – la question dépasse 15 mots ET contient un pronom de suivi (cas complexe), ou
+         – la reformulation locale est trop courte (< LOCAL_MIN_WORDS mots)
+   --------------------------------------------------------------------------------------------------------------- */
+export const LONG_QUESTION_WORDS = 15;
+export const LOCAL_MIN_WORDS = () => Number(process.env.RAG_LOCAL_MIN_WORDS) || 2;
+
+/* Pronoms / références à ce qui précède. (« les risques » seul n'est pas un pronom : il est géré par la règle « ≤ 1 mot-clé ».) */
+const FOLLOW_REF = /\b(?:il|elle|ils|elles|ca|cela|ceci|celui|celle|ceux|celles|son|sa|ses|leur|leurs|cette|cet|ces|dernier|derniere|meme|precedent|precedente|ensuite|plus de details|davantage|detaille|developpe|exemple|exemples|resume)\b/;
+/* « Qu'est-ce que X ? », « c'est quoi X ? » : la question introduit elle-même son sujet (même avec 1 seul mot-clé). */
+const DEFINE = /^(?:qu est ce (?:que|qu)|c est quoi|que signifie|que veut dire|definis|definition|explique(?:z)? moi)(?: |$)/;
+
+const wordCount = (q) => { const n = norm(q); return n ? n.split(' ').length : 0; };
+const kwKey = (w) => norm(w).replace(/[sx]$/, '').slice(0, 7);
+
+/** Une question est « autonome » si elle porte son propre sujet. */
+export function isStandalone(question) {
   const n = norm(question);
-  if (!n) return false;
-  return n.split(' ').length <= 8 || FOLLOW_START.test(n) || FOLLOW_REF.test(n);
+  if (FOLLOW_REF.test(n)) return false;
+  return keywordsKeepAccents(question).length >= 2 || DEFINE.test(n);
+}
+
+/** Sujet de la conversation = mots-clés de la dernière question AUTONOME de l'historique (à défaut : la dernière question). */
+export function topicKeywords(history) {
+  let base = null;
+  for (let i = history.length - 1; i >= 0; i--) if (isStandalone(history[i].q)) { base = history[i].q; break; }
+  if (base === null && history.length) base = history[history.length - 1].q;
+  return base === null ? [] : keywordsKeepAccents(base).slice(0, 6);
+}
+
+/**
+ * @returns {{mode:'none'|'local'|'llm', text:string, topic?:string[]}}
+ *   text : la requête de recherche (mode none : la question d'origine ; local : « sujet + mots-clés de la question » ; llm : provisoire, remplacée par la reformulation IA)
+ */
+export function planRewrite(question, history) {
+  const q = String(question || '').trim();
+  if (!history || !history.length) return { mode: 'none', text: q };
+
+  const n = norm(q), words = wordCount(q), hasRef = FOLLOW_REF.test(n);
+  const qKw = keywordsKeepAccents(q);
+  const topic = topicKeywords(history);
+  const topicKeys = new Set(topic.map(kwKey));
+
+  if (words > LONG_QUESTION_WORDS) return hasRef ? { mode: 'llm', text: q, topic } : { mode: 'none', text: q };   // longue : sujet clair → telle quelle ; pronom → filet
+  if (qKw.some((w) => topicKeys.has(kwKey(w)))) return { mode: 'none', text: q };                                  // cite déjà le sujet : « Et les risques de l'insolation ? »
+  if (!hasRef && (DEFINE.test(n) || qKw.length >= 2)) return { mode: 'none', text: q };                           // porte son propre sujet
+
+  const text = [...topic, ...qKw.filter((w) => !topic.includes(w))].join(' ');                                    // « insolation risques »
+  if (text.split(' ').filter(Boolean).length < LOCAL_MIN_WORDS()) return { mode: 'llm', text: text || q, topic };    // filet : reformulation locale trop pauvre
+  return { mode: 'local', text, topic };
 }
 
 export const REWRITE_SYSTEM =
@@ -68,8 +118,8 @@ export function cleanRewrite(output) {
   return t;
 }
 
-/** Repli sans IA (quota, panne) : on rattache le sujet de la dernière question → la recherche par mots-clés fait le reste. */
+/** Repli sans IA si le filet (appel Gemini) échoue ou dépasse son délai : sujet de la conversation + question. */
 export function fallbackRewrite(question, history) {
-  const last = history[history.length - 1];
-  return last ? `${String(question).trim()} (à propos de : ${last.q})` : String(question).trim();
+  const topic = topicKeywords(history || []);
+  return topic.length ? `${topic.join(' ')} ${String(question).trim()}` : String(question).trim();
 }

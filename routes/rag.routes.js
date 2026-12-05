@@ -1,7 +1,8 @@
 /**
  * routes/rag.routes.js — MODULE 1 : routes de l'assistant « cours uniquement »
  *
- *   POST   /api/tutor/ask                      (connecté)  { question, history? } → { answer, refused, sources[], rewritten? }
+ *   POST   /api/tutor/ask                      (connecté)  { question, history?, refresh? } → { answer, refused, sources[], rewritten?, timings }
+ *                                                              (Accept: application/x-ndjson → flux d'événements d'état, voir plus bas)
  *   POST   /api/admin/kb/ingest                (admin)     { doc_id, title, text, source_url? }
  *   POST   /api/admin/kb/preview-chunks        (admin)     { text } → découpage qui SERAIT appliqué (rien n'est stocké, aucun appel IA)
  *   GET    /api/admin/kb/docs                  (admin)
@@ -24,7 +25,8 @@ const uuid = z.string().uuid();
 // history : les 3 derniers échanges (le serveur re-tronque et nettoie : sanitizeHistory)
 const AskSchema = z.object({
   question: z.string().trim().min(3).max(1000),
-  history: z.array(z.object({ q: z.string().max(2000), a: z.string().max(6000) })).max(6).optional()
+  history: z.array(z.object({ q: z.string().max(2000), a: z.string().max(6000) })).max(6).optional(),
+  refresh: z.boolean().optional()      // « Rafraîchir la réponse » : ignore le cache serveur
 });
 const IngestSchema = z.object({
   doc_id: uuid,
@@ -47,16 +49,50 @@ export function createRagRouter({ requireAdmin, limiter }) {
   };
 
   /* ---------- Étudiants ---------- */
+  const friendly = (e) => {
+    const unavailable = /Aucun fournisseur IA|Tous les fournisseurs IA|quota|timeout|Délai dépassé/i.test(String(e && e.message));
+    return { status: unavailable ? 503 : 500, error: unavailable ? "L'assistant est momentanément indisponible. Réessaie dans quelques minutes." : "Impossible de traiter la question pour l'instant." };
+  };
+  const serverTiming = (t = {}) => Object.entries({ rewrite: t.rewrite_ms, search: t.search_ms, llm: t.llm_ms, total: t.total_ms }).filter(([, v]) => Number.isFinite(v)).map(([k, v]) => `${k};dur=${v}`).join(', ');
+
+  /**
+   * Deux modes selon l'en-tête Accept :
+   *   • application/x-ndjson : réponse en FLUX — une ligne JSON par événement :
+   *       {"event":"status","phase":"searching"} → {"event":"status","phase":"writing"} → {"event":"done", …résultat…}  (ou {"event":"error",…})
+   *     L'interface affiche ainsi la vraie phase en cours (« L'assistant réfléchit… / écrit… »).
+   *   • sinon : JSON classique (anciennes interfaces, tests).
+   * Dans les deux cas le résultat contient `timings` ; en JSON classique l'en-tête Server-Timing le reprend (onglet Réseau du navigateur).
+   */
   router.post('/tutor/ask', askLimiter, async (req, res) => {
     const p = AskSchema.safeParse(req.body);
     if (!p.success) return bad(res, p);
-    try {
-      res.json(await askTutor({ question: p.data.question, userId: req.user.id, history: p.data.history }));
-    } catch (e) {
-      log.error({ err: String(e && e.message || e).slice(0, 300) }, 'tutor/ask');
-      const unavailable = /Aucun fournisseur IA|Tous les fournisseurs IA|quota/i.test(String(e && e.message));
-      res.status(unavailable ? 503 : 500).json({ error: unavailable ? "L'assistant est momentanément indisponible. Réessaie dans quelques minutes." : "Impossible de traiter la question pour l'instant." });
+    const args = { question: p.data.question, userId: req.user.id, history: p.data.history, refresh: p.data.refresh === true };
+    const stream = /application\/x-ndjson/i.test(String(req.headers.accept || ''));
+    const slow = (r) => { if (r && r.timings && r.timings.total_ms > 8000) log.warn({ timings: r.timings, mode: r.mode }, 'réponse lente de l\'assistant'); };
+
+    if (!stream) {
+      try {
+        const r = await askTutor(args);
+        slow(r); res.set('Server-Timing', serverTiming(r.timings)); res.json(r);
+      } catch (e) {
+        log.error({ err: String(e && e.message || e).slice(0, 300) }, 'tutor/ask');
+        const f = friendly(e); res.status(f.status).json({ error: f.error });
+      }
+      return;
     }
+
+    res.status(200).set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders && res.flushHeaders();
+    const send = (o) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(o) + '\n'); };
+    try {
+      send({ event: 'status', phase: 'thinking' });
+      const r = await askTutor({ ...args, onStatus: (phase) => send({ event: 'status', phase }) });
+      slow(r); send({ event: 'done', ...r });
+    } catch (e) {
+      log.error({ err: String(e && e.message || e).slice(0, 300) }, 'tutor/ask (flux)');
+      send({ event: 'error', error: friendly(e).error });
+    }
+    res.end();
   });
 
   /* ---------- Admin : base de connaissances ---------- */

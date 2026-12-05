@@ -53,6 +53,8 @@
       '.rv-tutor-m.u{align-self:flex-end;background:#059669;color:#fff}' +
       '.rv-tutor-m.a{align-self:flex-start;background:rgba(128,128,128,.14)}' +
       '.rv-tutor-m.refused{border:1px solid #F59E0B}' +
+      '.rv-tutor-note{margin-top:8px;font-size:12px;color:var(--rv-sub,#6B7280)}' +
+      '.rv-tutor-refresh{margin-left:6px;min-height:32px;padding:2px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-size:12px;cursor:pointer}' +
       '.rv-tutor-m.thinking{font-style:italic;animation:rvTutorPulse 1.2s ease-in-out infinite}' +
       '@keyframes rvTutorPulse{0%,100%{opacity:.45}50%{opacity:1}}' +
       '.rv-tutor-src{margin-top:8px;padding-top:6px;border-top:1px solid rgba(128,128,128,.35);font-size:12px;color:var(--rv-sub,#6B7280);white-space:normal}' +
@@ -73,13 +75,71 @@
   /* ====================== 1) COMMUNAUTÉ ====================== */
   var HISTORY_MAX = 3;                       // derniers échanges gardés en mémoire et renvoyés avec chaque question
   var chat = { busy: false, history: [] };   // history : [{ q: question de l'étudiant, a: réponse de l'assistant }]
+  var PHASE = { thinking: 'L\u2019assistant réfléchit...', searching: 'Recherche dans les cours...', writing: 'L\u2019assistant écrit...' };
+  var ASK_TIMEOUT_MS = 70000;                // au-delà, message clair au lieu d'une attente sans fin
 
   /* Mémorise un échange réussi. On ignore les refus et les politesses : ils n'apprennent rien sur le sujet en cours
      (un « Je ne trouve pas… » comme contexte ferait croire au serveur que le sujet est inconnu). Mémoire = cette fenêtre de chat seulement. */
   function rememberExchange(q, r) {
     if (!r || r.refused || r.mode === 'conversation' || !r.answer) return;
-    chat.history.push({ q: q, a: r.answer });
+    var last = chat.history[chat.history.length - 1];
+    if (last && last.q === q) last.a = r.answer;            // même question reposée / rafraîchie : on remplace, on n'empile pas
+    else chat.history.push({ q: q, a: r.answer });
     while (chat.history.length > HISTORY_MAX) chat.history.shift();
+  }
+
+  /* ====== OPTIMISATION 2 — Cache local des 20 dernières réponses (localStorage) ======
+     Une question « identique ou très similaire » = mêmes mots-clés (similarité de Jaccard ≥ 0,85 sur les radicaux, accents/casse/mots vides ignorés).
+     Une question de SUIVI (« Et les risques ? ») dépend de la conversation : sa clé inclut le sujet de la dernière question, sinon « Et les risques ? »
+     renverrait la réponse sur un tout autre sujet.
+     On ne met JAMAIS en cache : les refus (le cours peut être ajouté ensuite), les politesses. Durée de vie : 24 h. Bouton « Rafraîchir la réponse » pour forcer. */
+  var CACHE_KEY = 'revisio_tutor_cache_v1', CACHE_MAX = 20, CACHE_TTL_MS = 24 * 3600 * 1000, SIM_MIN = 0.85;
+  var STOPWORDS = {}; ('alors aussi avec cela cette ceci chez comme dans donc elle elles entre est etre fait faire leur leurs mais meme nous pour pourquoi quel quelle quelles quels quoi sans sont sous sur tout tous tres une des les qui que quand comment dont ainsi peut peuvent plus moins vers explique expliquer expliquez dis moi donne donner definis definir definition parle parler cours sujet question reponse repondre veux voudrais peux pouvez savoir sais connais ils ces mon ton ses mes tes notre votre vos nos par aux du de la le un en et ou au se sa si ne pas non oui bien')
+    .split(' ').forEach(function (w) { STOPWORDS[w] = 1; });
+  var FOLLOW_REF = /\b(?:il|elle|ils|elles|ca|cela|ceci|celui|celle|ceux|celles|son|sa|ses|leur|leurs|cette|cet|ces|dernier|derniere|meme|precedent|precedente|ensuite|plus de details|davantage|detaille|developpe|exemple|exemples|resume)\b/;
+  var DEFINE = /^(?:qu est ce (?:que|qu)|c est quoi|que signifie|que veut dire|definis|definition|explique(?:z)? moi)(?: |$)/;
+
+  function normTxt(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2019'`\u00B4]/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function keyStems(q) {
+    var out = [];
+    normTxt(q).split(' ').forEach(function (t) {
+      if (!t) return;
+      if (!/^\d+$/.test(t)) { if (t.length < 3 || STOPWORDS[t]) return; t = t.replace(/[sx]$/, '').slice(0, 7); }
+      if (out.indexOf(t) < 0) out.push(t);
+    });
+    return out.sort();
+  }
+  /* Contexte de la clé : vide pour une question qui porte son sujet, sinon les mots-clés de la dernière question de l'historique */
+  function ctxOf(q, hist) {
+    if (!hist || !hist.length) return '';
+    var n = normTxt(q), st = keyStems(q);
+    var dependent = FOLLOW_REF.test(n) || (st.length <= 1 && !DEFINE.test(n));
+    return dependent ? keyStems(hist[hist.length - 1].q).join(',') : '';
+  }
+  function cacheLoad() { try { var a = JSON.parse(window.localStorage.getItem(CACHE_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function cacheSave(list) { try { window.localStorage.setItem(CACHE_KEY, JSON.stringify(list)); } catch (e) { /* stockage plein ou bloqué : on s'en passe */ } }
+  function jaccard(a, b) {
+    var inter = a.filter(function (x) { return b.indexOf(x) >= 0; }).length, union = a.length + b.length - inter;
+    return union ? inter / union : 0;
+  }
+  function cacheLookup(q, hist) {
+    var st = keyStems(q); if (!st.length) return null;
+    var ctx = ctxOf(q, hist), now = Date.now();
+    var list = cacheLoad();
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e || now - e.t > CACHE_TTL_MS || e.c !== ctx || !Array.isArray(e.s)) continue;
+      if (jaccard(st, e.s) >= SIM_MIN) return e;
+    }
+    return null;
+  }
+  function cacheStore(q, hist, r) {
+    if (!r || r.refused || r.mode === 'conversation' || !r.answer) return;
+    var st = keyStems(q); if (!st.length) return;
+    var ctx = ctxOf(q, hist), now = Date.now();
+    var list = cacheLoad().filter(function (e) { return e && now - e.t <= CACHE_TTL_MS && !(e.c === ctx && jaccard(st, e.s || []) >= SIM_MIN); });
+    list.unshift({ s: st, c: ctx, q: q, a: r.answer, src: r.sources || [], t: now });
+    cacheSave(list.slice(0, CACHE_MAX));
   }
 
   function addMsg(kind, text, extra) {
@@ -99,6 +159,13 @@
       });
       m.appendChild(s);
     }
+    if (extra && extra.cached) {                            // réponse servie depuis l'appareil : on le dit, et on permet de forcer une nouvelle recherche
+      var n = document.createElement('div'); n.className = 'rv-tutor-note';
+      n.appendChild(document.createTextNode('⚡ Réponse enregistrée sur cet appareil '));
+      var rb = document.createElement('button'); rb.type = 'button'; rb.className = 'rv-tutor-refresh'; rb.textContent = '🔄 Rafraîchir la réponse';
+      rb.addEventListener('click', function () { refreshAnswer(m, extra.cached.q, extra.cached.hist); });
+      n.appendChild(rb); m.appendChild(n);
+    }
     list.appendChild(m); list.scrollTop = list.scrollHeight;
     return m;
   }
@@ -106,27 +173,107 @@
   function closeChat() { chat.history = []; var o = $('rvTutorOv'); if (o) o.remove(); document.removeEventListener('keydown', onEsc); }
   function onEsc(e) { if (e.key === 'Escape') closeChat(); }
 
+  /* ====== Appel serveur en FLUX : le serveur envoie la vraie phase en cours (réfléchit → recherche → écrit) puis la réponse ======
+     Le texte de la réponse n'est pas envoyé mot à mot (le moteur IA multi-fournisseurs répond en un bloc) : on affiche l'état réel, pas une animation factice.
+     Compatible navigateur et APK ; si le serveur ou la WebView ne gère pas le flux, repli automatique sur le JSON classique. */
+  async function askServer(q, hist, refresh, onPhase) {
+    var s = await supabaseClient.auth.getSession();
+    var token = s && s.data && s.data.session && s.data.session.access_token;
+    if (!token) throw new Error('Session expirée. Reconnecte-toi.');
+    var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ac ? setTimeout(function () { ac.abort(); }, ASK_TIMEOUT_MS) : null;
+    try {
+      var res = await fetch(apiBase() + '/api/tutor/ask', {
+        method: 'POST', signal: ac ? ac.signal : undefined,
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson, application/json' },
+        body: JSON.stringify({ question: q, history: hist, refresh: !!refresh })
+      });
+      if (!/ndjson/i.test(res.headers.get('content-type') || '')) {
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(data.error || ('Erreur ' + res.status));
+        return data;
+      }
+      return await readStream(res, onPhase);
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('L\u2019assistant met trop de temps à répondre. Réessaie dans un instant.');
+      throw e;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  async function readStream(res, onPhase) {
+    var final = null, buffer = '';
+    function handle(line) {
+      line = line.trim(); if (!line) return;
+      var ev; try { ev = JSON.parse(line); } catch (e) { return; }
+      if (ev.event === 'status') { if (onPhase) onPhase(ev.phase); }
+      else if (ev.event === 'done') final = ev;
+      else if (ev.event === 'error') throw new Error(ev.error || 'Erreur');
+    }
+    if (res.body && res.body.getReader && typeof TextDecoder !== 'undefined') {
+      var reader = res.body.getReader(), dec = new TextDecoder();
+      for (;;) {
+        var c = await reader.read(); if (c.done) break;
+        buffer += dec.decode(c.value, { stream: true });
+        var idx; while ((idx = buffer.indexOf('\n')) >= 0) { handle(buffer.slice(0, idx)); buffer = buffer.slice(idx + 1); }
+      }
+      handle(buffer);
+    } else (await res.text()).split('\n').forEach(handle);
+    if (!final) throw new Error('Réponse incomplète du serveur. Réessaie.');
+    return final;
+  }
+
+  function renderAnswer(q, hist, r, cached) {
+    return addMsg('a', r.answer, { sources: r.sources, refused: r.refused, cached: cached ? { q: q, hist: hist } : null });
+  }
+
+  async function ask(q, opt) {
+    opt = opt || {};
+    var hist = opt.history || chat.history.slice(-HISTORY_MAX);          // historique AVANT l'échange en cours
+    if (!opt.refresh) {
+      var hit = cacheLookup(q, hist);
+      if (hit) { rememberExchange(q, { answer: hit.a, refused: false, mode: 'cache' }); renderAnswer(q, hist, { answer: hit.a, sources: hit.src, refused: false }, true); return; }   // instantané : aucun appel serveur
+    }
+    var wait = addMsg('a', PHASE.thinking, { thinking: true });
+    try {
+      var r = await askServer(q, hist, !!opt.refresh, function (ph) { if (wait && PHASE[ph]) wait.textContent = PHASE[ph]; });
+      if (wait) wait.remove();
+      cacheStore(q, hist, r); rememberExchange(q, r);
+      renderAnswer(q, hist, r, false);
+    } catch (e) {
+      if (wait) wait.remove();
+      addMsg('a', '⚠️ ' + (e.message || 'Erreur'));
+    }
+  }
+
+  async function refreshAnswer(node, q, hist) {
+    if (chat.busy) return;
+    chat.busy = true; var btn = $('rvTutorSend'); if (btn) btn.disabled = true;
+    if (node && node.remove) node.remove();
+    try { await ask(q, { refresh: true, history: hist }); }
+    finally { chat.busy = false; if (btn) btn.disabled = false; }
+  }
+
   async function send() {
     var input = $('rvTutorInput'), btn = $('rvTutorSend');
     if (!input || chat.busy) return;
     var q = input.value.trim(); if (q.length < 3) return;
     chat.busy = true; btn.disabled = true; input.value = '';
     addMsg('u', q);
-    var wait = addMsg('a', 'L\u2019assistant réfléchit...', { thinking: true });
-    try {
-      var r = await api('/api/tutor/ask', { method: 'POST', body: { question: q, history: chat.history.slice(-HISTORY_MAX) } });   // historique AVANT l'échange en cours
-      rememberExchange(q, r);
-      if (wait) wait.remove();
-      addMsg('a', r.answer, { sources: r.sources, refused: r.refused });
-    } catch (e) {
-      if (wait) wait.remove();
-      addMsg('a', '⚠️ ' + (e.message || 'Erreur'));
-    } finally { chat.busy = false; btn.disabled = false; input.focus(); }
+    try { await ask(q); } finally { chat.busy = false; btn.disabled = false; input.focus(); }
+  }
+
+  /* ====== OPTIMISATION 6 (côté interface) : à l'ouverture de l'assistant, on « réveille » le serveur Render en avance ======
+     Pendant que l'étudiant tape sa question, /api/health sort le serveur de veille (sans ça, le 1er message attend 30–60 s). Au plus 1 fois / 5 min. */
+  var lastWarm = 0;
+  function warmUp() {
+    if (Date.now() - lastWarm < 5 * 60 * 1000) return;
+    lastWarm = Date.now();
+    try { fetch(apiBase() + '/api/health', { cache: 'no-store' }).catch(function () {}); } catch (e) { /* ignoré */ }
   }
 
   function openChat() {
     if ($('rvTutorOv')) return;
     injectStyles();
+    warmUp();
     var o = document.createElement('div'); o.id = 'rvTutorOv'; o.className = 'rv-tutor-ov'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Assistant pédagogique');
     o.innerHTML =
       '<div class="rv-tutor-box">' +
@@ -306,5 +453,5 @@
   /* ====================== Démarrage ====================== */
   function init() { injectCommunityButton(); buildAdminTab(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText, _chat: chat, _remember: rememberExchange };
+  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText, _chat: chat, _remember: rememberExchange, _cache: { lookup: cacheLookup, store: cacheStore, stems: keyStems }, _askServer: askServer };
 })();

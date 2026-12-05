@@ -21,7 +21,7 @@ import { childLogger } from '../../logger.js';
 import { chunkText, chunkStats } from './chunker.js';
 import { detectConversational, REPLIES, isCannedReply } from './conversation.js';
 import { rerank, rrfFuse } from './ranking.js';
-import { sanitizeHistory, formatHistory, needsRewrite, buildRewriteMessages, cleanRewrite, fallbackRewrite } from './followup.js';
+import { sanitizeHistory, formatHistory, planRewrite, buildRewriteMessages, cleanRewrite, fallbackRewrite } from './followup.js';
 
 export { chunkText, chunkStats };       // le découpage vit dans chunker.js (fonction pure, testable)
 
@@ -60,7 +60,13 @@ const EMBED_MODEL = () => process.env.RAG_EMBED_MODEL || 'gemini-embedding-001';
 const EMBED_DIM = 768;                                                  // doit correspondre à vector(768) dans le SQL
 const MIN_SIMILARITY = () => Number(process.env.RAG_MIN_SIMILARITY) || 0.6;   // cosinus : en dessous, le passage est jugé hors sujet
 const CANDIDATE_MIN_SIMILARITY = () => Number(process.env.RAG_CANDIDATE_MIN_SIMILARITY) || 0.5;  // seuil large pour les candidats ; le reranking applique le seuil final
-const CANDIDATES = 10;                                                  // passages récupérés avant reranking
+const envNum = (name, def) => { const v = Number(process.env[name]); return Number.isFinite(v) && v > 0 ? v : def; };
+const CANDIDATES = () => Math.min(Math.max(envNum('RAG_CANDIDATES', 5), 3), 10);   // OPTIMISATION 4 : 5 passages (au lieu de 10) avant reranking
+/* Délais d'attente : sans eux, un fournisseur lent bloquait la réponse pendant des minutes. À l'échéance, le moteur passe au fournisseur suivant. */
+const LLM_TIMEOUT_MS = () => envNum('RAG_LLM_TIMEOUT_MS', 15000);        // génération de la réponse (par fournisseur)
+const REWRITE_TIMEOUT_MS = () => envNum('RAG_REWRITE_TIMEOUT_MS', 5000); // filet de reformulation par IA
+const EMBED_TIMEOUT_MS = () => envNum('RAG_EMBED_TIMEOUT_MS', 4000);     // embedding de la question : au-delà, recherche plein texte seule
+const DB_TIMEOUT_MS = () => envNum('RAG_DB_TIMEOUT_MS', 10000);          // requêtes Supabase
 const RERANK_TOP = () => Math.min(Math.max(Number(process.env.RAG_RERANK_TOP) || 4, 3), 4);   // 3 ou 4 passages envoyés à l'IA
 
 /* ---------------- Supabase REST (clé service_role, côté serveur uniquement) ---------------- */
@@ -69,6 +75,7 @@ async function rest(path, { method = 'GET', body, prefer } = {}) {
   if (!sbBase() || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('Supabase (service_role) non configuré sur le serveur.');
   const res = await fetch(`${sbBase()}/rest/v1/${path}`, {
     method,
+    signal: AbortSignal.timeout(DB_TIMEOUT_MS()),
     headers: {
       apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
       Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
@@ -101,7 +108,7 @@ function normalize(v) {
  * @returns {Promise<number[][]|null>} un vecteur par texte, ou null si les embeddings sont indisponibles
  *          (clé absente, quota, réseau…) : l'appelant bascule alors sur la recherche plein texte.
  */
-export async function embedTexts(texts, taskType) {
+export async function embedTexts(texts, taskType, { timeoutMs = 20000 } = {}) {
   if (!texts.length) return [];
   const provider = await geminiProvider();
   if (!provider) return null;
@@ -113,6 +120,7 @@ export async function embedTexts(texts, taskType) {
       const batch = texts.slice(i, i + 50);
       const res = await fetch(`${base}/models/${model}:batchEmbedContents`, {
         method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': provider.apiKey },
         body: JSON.stringify({
           requests: batch.map((t) => ({ model: `models/${model}`, content: { parts: [{ text: t.slice(0, 8000) }] }, taskType, outputDimensionality: EMBED_DIM }))
@@ -173,45 +181,43 @@ function ftsQuery(question) {
   return uniq.length ? uniq.join(' | ') : null;
 }
 
-/** Repli si le script SQL hybride n'est pas encore exécuté : deux requêtes (kb_match + kb_search_fts) fusionnées en RRF côté JS. */
-async function legacyCandidates(question, emb) {
-  const lists = [];
-  if (emb) {
-    const v = await rest('rpc/kb_match', { method: 'POST', body: { query_embedding: emb, match_count: CANDIDATES * 2, min_similarity: CANDIDATE_MIN_SIMILARITY() } });
-    lists.push(Array.isArray(v) ? v : []);
-  }
+/**
+ * OPTIMISATION 3 — Recherche HYBRIDE en PARALLÈLE (Promise.all) puis fusion RRF.
+ *   branche A (vectorielle) : embedding Gemini de la question → kb_match
+ *   branche B (mots-clés)   : kb_search_fts
+ * Les deux branches démarrent en même temps : le temps total est celui de la plus lente, et non leur somme.
+ * Si l'embedding est lent (> RAG_EMBED_TIMEOUT_MS) ou indisponible, la branche A rend la main avec 0 résultat et la
+ * recherche plein texte répond seule : on ne bloque jamais sur Gemini.
+ * Ne dépend que de kb_match / kb_search_fts (supabase-ai-tutor.sql) : supabase-ai-tutor-hybrid.sql n'est plus nécessaire.
+ */
+async function vectorBranch(question, n) {
+  const vecs = await embedTexts([question], 'RETRIEVAL_QUERY', { timeoutMs: EMBED_TIMEOUT_MS() });
+  if (!vecs) return [];
+  const rows = await rest('rpc/kb_match', { method: 'POST', body: { query_embedding: toPgVector(vecs[0]), match_count: n, min_similarity: CANDIDATE_MIN_SIMILARITY() } });
+  return Array.isArray(rows) ? rows : [];
+}
+async function ftsBranch(question, n) {
   const q = ftsQuery(question);
-  if (q) {
-    const f = await rest('rpc/kb_search_fts', { method: 'POST', body: { query_text: q, match_count: CANDIDATES * 2 } });
-    lists.push(Array.isArray(f) ? f : []);
-  }
-  return rrfFuse(lists).slice(0, CANDIDATES);
+  if (!q) return [];
+  const rows = await rest('rpc/kb_search_fts', { method: 'POST', body: { query_text: q, match_count: n } });
+  return Array.isArray(rows) ? rows : [];
 }
 
 /**
- * Recherche hybride + reranking.
- * @returns {Promise<{chunks:Array, mode:string, candidates:number}>}
- *   mode : 'hybrid' (SQL) | 'fulltext' (sans embeddings) | 'hybrid-js' (repli) | 'none'
+ * @returns {Promise<{chunks:Array, mode:'hybrid'|'vector'|'fulltext'|'none', candidates:number}>}
  */
 export async function retrieve(question) {
-  const vecs = await embedTexts([question], 'RETRIEVAL_QUERY');       // null si Gemini indisponible → plein texte seul
-  const emb = vecs ? toPgVector(vecs[0]) : null;
-  let candidates, mode;
-  try {
-    candidates = await rest('rpc/match_knowledge_base', {
-      method: 'POST',
-      body: { query_text: question, query_embedding: emb, match_count: CANDIDATES, min_similarity: CANDIDATE_MIN_SIMILARITY(), rrf_k: 60, candidate_count: 20 }
-    });
-    mode = emb ? 'hybrid' : 'fulltext';
-  } catch (e) {
-    if (!/match_knowledge_base|PGRST202|Could not find the function/i.test(String(e.message))) throw e;
-    log.warn('match_knowledge_base absente : exécute supabase-ai-tutor-hybrid.sql — repli sur la fusion RRF côté serveur');
-    candidates = await legacyCandidates(question, emb);
-    mode = 'hybrid-js';
-  }
-  candidates = Array.isArray(candidates) ? candidates : [];
+  const n = CANDIDATES();
+  const [vec, fts] = await Promise.allSettled([vectorBranch(question, n), ftsBranch(question, n)]);
+  if (vec.status === 'rejected' && fts.status === 'rejected') throw fts.reason;     // base injoignable : on remonte l'erreur
+  if (vec.status === 'rejected') log.warn({ err: String(vec.reason && vec.reason.message).slice(0, 150) }, 'branche vectorielle en échec → plein texte seul');
+  if (fts.status === 'rejected') log.warn({ err: String(fts.reason && fts.reason.message).slice(0, 150) }, 'branche plein texte en échec → vectoriel seul');
+  const A = vec.status === 'fulfilled' ? vec.value : [], B = fts.status === 'fulfilled' ? fts.value : [];
+
+  const candidates = rrfFuse([A, B]).slice(0, n);                                    // fusion RRF → au plus 5 candidats
   const chunks = rerank(question, candidates, { top: RERANK_TOP(), minSimilarity: MIN_SIMILARITY() });
-  return { chunks, mode: chunks.length ? mode : 'none', candidates: candidates.length };
+  const mode = !chunks.length ? 'none' : (A.length && B.length ? 'hybrid' : A.length ? 'vector' : 'fulltext');
+  return { chunks, mode, candidates: candidates.length };
 }
 
 /* ---------------- Questions sans réponse ---------------- */
@@ -238,84 +244,110 @@ export async function deleteUnanswered(id) {
 const norm = (t) => String(t || '').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
 const isRefusal = (t) => { const n = norm(t); return n.includes('je ne trouve pas cette information dans les cours disponibles') || n === norm(REFUSAL); };
 
+/** Appel IA avec délai garanti : à l'échéance on abandonne (et on coupe la requête si le fournisseur sait s'interrompre). */
+function chatWithTimeout(provider, messages, options, ms, label) {
+  const ac = new AbortController(); let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => { ac.abort(); reject(new Error(`Délai dépassé (timeout ${Math.round(ms / 1000)} s) : ${label}`)); }, ms); });
+  return Promise.race([provider.chat(messages, { ...options, signal: ac.signal }), timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
- * ÉTAPE 2 — Question autonome pour la recherche.
- * Sans historique, ou si la question est déjà complète (heuristique) : aucun appel IA, la question reste telle quelle.
- * Sinon : petit appel IA dédié (tâche « rag_rewrite », température 0, ≤ 100 tokens) ; en cas de panne ou de sortie inutilisable,
- * repli sans IA qui rattache le sujet de la dernière question.
- * @returns {Promise<{text:string, how:'none'|'llm'|'heuristic'}>}
+ * OPTIMISATION 1 — Question de recherche.
+ *   Local (JS pur, 0 ms) dans la grande majorité des cas ; appel IA SEULEMENT en filet de sécurité (planRewrite → 'llm'),
+ *   avec un délai court (5 s) et un repli local si l'IA échoue.
+ * @returns {Promise<{text:string, how:'none'|'local'|'llm'|'fallback', topic?:string[], original:string}>}
  */
 export async function standaloneQuestion(question, history, userId) {
-  if (!history.length || !needsRewrite(question)) return { text: question, how: 'none' };
+  const plan = planRewrite(question, history);
+  if (plan.mode !== 'llm') return { text: plan.text, how: plan.mode, topic: plan.topic, original: question };
   try {
     const r = await runTask({
       taskName: 'rag_rewrite',
-      cachePayload: { v: 1, q: norm(question), h: history.map((x) => norm(x.q) + '>' + norm(x.a).slice(0, 80)).join('|') },
-      execute: async (provider, o) => {
-        const res = await provider.chat(buildRewriteMessages(question, history), { temperature: 0, maxTokens: 100, signal: o && o.signal });
+      cachePayload: { v: 2, q: norm(question), h: history.map((x) => norm(x.q) + '>' + norm(x.a).slice(0, 80)).join('|') },
+      execute: async (provider) => {
+        const res = await chatWithTimeout(provider, buildRewriteMessages(question, history), { temperature: 0, maxTokens: 80, thinkingBudget: 0 }, REWRITE_TIMEOUT_MS(), 'reformulation');
         return { answer: res.content, _usage: res.usage, _raw: res.raw };
       },
       userId
     });
     const text = cleanRewrite(r.answer);
-    if (text) return { text, how: 'llm' };
-  } catch (e) { log.warn({ err: String(e && e.message || e).slice(0, 200) }, 'reformulation IA indisponible → repli heuristique'); }
-  return { text: fallbackRewrite(question, history), how: 'heuristic' };
+    if (text) return { text, how: 'llm', topic: plan.topic, original: question };
+  } catch (e) { log.warn({ err: String(e && e.message || e).slice(0, 200) }, 'reformulation IA indisponible → repli local'); }
+  return { text: fallbackRewrite(question, history), how: 'fallback', topic: plan.topic, original: question };
 }
 
 /**
- * @param {{question:string, userId:string, history?:Array<{q:string,a:string}>}} p
- *   history : les derniers échanges (≤ 3) envoyés par le navigateur ; nettoyé ici avant tout usage.
+ * @param {{question:string, userId:string, history?:Array<{q:string,a:string}>, refresh?:boolean, onStatus?:(phase:'searching'|'writing')=>void}} p
+ *   history  : derniers échanges (≤ 3) envoyés par le navigateur ; nettoyé ici avant tout usage.
+ *   refresh  : true → ignore le cache serveur de la réponse (bouton « Rafraîchir la réponse »).
+ *   onStatus : appelé au passage de chaque phase réelle (sert au streaming d'état vers l'interface).
+ * La réponse contient `timings` {rewrite_ms, search_ms, llm_ms, total_ms} : de quoi voir où part le temps.
  */
-export async function askTutor({ question, userId, history: rawHistory }) {
+export async function askTutor({ question, userId, history: rawHistory, refresh = false, onStatus }) {
+  const t0 = Date.now(), timings = {};
+  const status = (phase) => { try { onStatus && onStatus(phase); } catch { /* flux client fermé : sans importance */ } };
+
   // PARTIE 1 : politesse (salutation / merci / identité) → réponse immédiate, ni embeddings, ni recherche, ni appel IA, ni « question sans réponse »
   const conv = detectConversational(question);
-  if (conv.intent) return { answer: conv.reply, refused: false, sources: [], mode: 'conversation', intent: conv.intent };
-  const q = String(conv.question || question || '').trim();      // salutation éventuelle déjà retirée : « Bonjour, c'est quoi… ? » → « c'est quoi… ? »
+  if (conv.intent) return { answer: conv.reply, refused: false, sources: [], mode: 'conversation', intent: conv.intent, timings: { total_ms: Date.now() - t0 } };
+  const q = String(conv.question || question || '').trim();
 
-  // ÉTAPE 1 + 2 : historique nettoyé, puis question de suivi → question autonome (« Et les risques ? » → « Quels sont les risques de l'insolation ? »)
+  // Question de recherche : locale (0 ms) ; Gemini seulement en filet de sécurité
   const history = sanitizeHistory(rawHistory);
+  let tStep = Date.now();
   const sq = await standaloneQuestion(q, history, userId);
+  timings.rewrite_ms = Date.now() - tStep;
+  const rewritten = sq.how !== 'none';
 
-  const { chunks, mode } = await retrieve(sq.text);              // hybride + reranking sur la question AUTONOME
+  // Recherche hybride parallèle + reranking sur la question de recherche
+  status('searching'); tStep = Date.now();
+  let found = await retrieve(sq.text);
+  // Une reformulation LOCALE peut se tromper (ex. « Et la natrémie ? » = nouveau sujet) : si elle ne trouve rien, on retente avec la question d'origine
+  if (!found.chunks.length && sq.how === 'local' && sq.text !== q) found = await retrieve(q);
+  timings.search_ms = Date.now() - tStep;
+  const { chunks, mode } = found;
+  const extra = rewritten ? { rewritten: sq.text } : {};
+  const finish = (r) => ({ ...r, ...extra, timings: { ...timings, total_ms: Date.now() - t0 } });
 
   if (!chunks.length) {                                  // niveau 1 : rien de pertinent après reranking → pas d'appel à l'IA
-    await logUnanswered(sq.how === 'none' ? q : sq.text, userId);   // l'admin voit la question complète, pas « Et les risques ? »
-    return { answer: REFUSAL, refused: true, sources: [], mode, ...(sq.how !== 'none' && { rewritten: sq.text }) };
+    await logUnanswered(rewritten ? sq.text : q, userId);
+    return finish({ answer: REFUSAL, refused: true, sources: [], mode });
   }
 
   const context = chunks.map((c, i) => `[${i + 1}] (Source : ${c.title})\n${c.content}`).join('\n\n---\n\n');
+  const note = sq.how === 'local' ? `(Sujet de la conversation : ${(sq.topic || []).join(' ')})\n` : rewritten ? `(Question reformulée pour la recherche dans les cours : ${sq.text})\n` : '';
   const userContent = history.length
-    ? `Voici les derniers échanges :\n${formatHistory(history)}\n\nQuestion actuelle de l'utilisateur : ${q}\n` +
-      (sq.how !== 'none' ? `(Question reformulée pour la recherche dans les cours : ${sq.text})\n` : '') +
-      `\nRéponds en te basant sur les cours, en tenant compte du contexte.`
+    ? `Voici les derniers échanges :\n${formatHistory(history)}\n\nQuestion actuelle de l'utilisateur : ${q}\n${note}\nRéponds en te basant sur les cours, en tenant compte du contexte.`
     : q;
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT + SYSTEM_PROMPT_CONVERSATION + (history.length ? SYSTEM_PROMPT_HISTORY : '') + SYSTEM_PROMPT_FORMAT + '\n\nEXTRAITS :\n' + context },
     { role: 'user', content: userContent }
   ];
+
+  status('writing'); tStep = Date.now();
   const result = await runTask({
     taskName: 'rag_tutor',
-    // La clé change si la question autonome, l'historique ou le contenu de la base changent
+    useCache: !refresh,
     cachePayload: { v: 3, q: norm(q), sq: norm(sq.text), h: history.map((x) => norm(x.q) + '>' + norm(x.a).slice(0, 80)).join('|'), ids: chunks.map((c) => c.id) },
-    execute: async (provider, o) => {
-      const r = await provider.chat(messages, { temperature: 0, maxTokens: 900, signal: o && o.signal });
+    execute: async (provider) => {
+      // thinkingBudget 0 : Gemini 2.5 Flash « réfléchit » par défaut (plusieurs secondes) ; inutile pour répondre depuis des extraits.
+      const r = await chatWithTimeout(provider, messages, { temperature: 0, maxTokens: 700, thinkingBudget: 0 }, LLM_TIMEOUT_MS(), 'génération de la réponse');
       return { answer: r.content, _usage: r.usage, _raw: r.raw };
     },
     userId
   });
+  timings.llm_ms = Date.now() - tStep;
 
   const text = String(result.answer || '').trim();
-  const extra = sq.how !== 'none' ? { rewritten: sq.text } : {};
   if (!text || isRefusal(text)) {                       // niveau 3 : l'IA elle-même ne trouve pas la réponse
-    await logUnanswered(sq.how === 'none' ? q : sq.text, userId);
-    return { answer: REFUSAL, refused: true, sources: [], mode, ...extra };
+    await logUnanswered(rewritten ? sq.text : q, userId);
+    return finish({ answer: REFUSAL, refused: true, sources: [], mode });
   }
-  if (isCannedReply(text)) return { answer: text, refused: false, sources: [], mode: 'conversation' };   // l'IA a reconnu une politesse : pas de source
+  if (isCannedReply(text)) return finish({ answer: text, refused: false, sources: [], mode: 'conversation' });
 
   // Sources réellement citées ([1], [2]…) ; à défaut de citation, on renvoie le passage le mieux classé
   const cited = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= chunks.length))];
   const used = cited.length ? cited : [1];
   const sources = used.map((n) => ({ n, title: chunks[n - 1].title, source_url: chunks[n - 1].source_url || null }));
-  return { answer: text, refused: false, sources, mode, ...extra };
+  return finish({ answer: text, refused: false, sources, mode });
 }

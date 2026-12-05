@@ -63,6 +63,10 @@ export class GeminiProvider extends BaseProvider {
     if (options.temperature !== undefined) config.temperature = options.temperature;
     if (options.maxTokens !== undefined) config.maxOutputTokens = options.maxTokens;
     if (options.jsonMode) config.responseMimeType = 'application/json';
+    // Vitesse : gemini-2.5-flash « réfléchit » par défaut (plusieurs secondes, et ces tokens rongent maxOutputTokens). thinkingBudget: 0 le coupe.
+    // Réservé aux modèles 2.5 Flash : 2.5 Pro n'accepte pas 0 et les anciens modèles ne connaissent pas thinkingConfig.
+    if (options.thinkingBudget !== undefined && /gemini-2\.5-flash/i.test(model)) config.thinkingConfig = { thinkingBudget: options.thinkingBudget };
+    if (options.signal) config.abortSignal = options.signal;   // le SDK (@google/genai) lit l'annulation ici
 
     try {
       const response = await ai.models.generateContent({
