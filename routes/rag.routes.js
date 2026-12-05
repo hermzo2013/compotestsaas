@@ -1,0 +1,93 @@
+/**
+ * routes/rag.routes.js — MODULE 1 : routes de l'assistant « cours uniquement »
+ *
+ *   POST   /api/tutor/ask                      (connecté)  { question } → { answer, refused, sources[] }
+ *   POST   /api/admin/kb/ingest                (admin)     { doc_id, title, text, source_url? }
+ *   GET    /api/admin/kb/docs                  (admin)
+ *   DELETE /api/admin/kb/docs/:docId           (admin)
+ *   GET    /api/admin/kb/unanswered?status=    (admin)
+ *   PATCH  /api/admin/kb/unanswered/:id        (admin)     { status: 'open' | 'resolved' }
+ *   DELETE /api/admin/kb/unanswered/:id        (admin)
+ *
+ * Monté dans server.js APRÈS app.use('/api', authenticate) : req.user est donc déjà renseigné.
+ */
+import express from 'express';
+import { z } from 'zod';
+import { childLogger } from '../logger.js';
+import { askTutor, ingestDocument, listDocuments, deleteDocument, listUnanswered, setUnansweredStatus, deleteUnanswered } from '../services/rag/rag-service.js';
+
+const log = childLogger('rag-routes');
+const uuid = z.string().uuid();
+
+const AskSchema = z.object({ question: z.string().trim().min(3).max(1000) });
+const IngestSchema = z.object({
+  doc_id: uuid,
+  title: z.string().trim().min(1).max(200),
+  text: z.string().min(20).max(80000),
+  source_url: z.string().trim().max(500).regex(/^https?:\/\/\S+$/i).nullable().optional().or(z.literal(''))
+});
+const StatusSchema = z.object({ status: z.enum(['open', 'resolved']) });
+
+export function createRagRouter({ requireAdmin, limiter }) {
+  const router = express.Router();
+  const askLimiter = limiter({ max: 8, message: { error: 'Trop de questions, réessaie dans une minute.' } });
+  const adminLimiter = limiter({ max: 40, message: { error: 'Trop de requêtes, réessaie dans une minute.' } });
+
+  const bad = (res, parsed) => res.status(400).json({ error: 'Données invalides : ' + parsed.error.issues.map((i) => i.path.join('.') + ' ' + i.message).join(' ; ').slice(0, 300) });
+  const fail = (res, e, label) => {
+    log.error({ err: String(e && e.message || e).slice(0, 300) }, label);
+    res.status(500).json({ error: String(e && e.message || 'Erreur serveur.').slice(0, 300) });
+  };
+
+  /* ---------- Étudiants ---------- */
+  router.post('/tutor/ask', askLimiter, async (req, res) => {
+    const p = AskSchema.safeParse(req.body);
+    if (!p.success) return bad(res, p);
+    try {
+      res.json(await askTutor({ question: p.data.question, userId: req.user.id }));
+    } catch (e) {
+      log.error({ err: String(e && e.message || e).slice(0, 300) }, 'tutor/ask');
+      const unavailable = /Aucun fournisseur IA|Tous les fournisseurs IA|quota/i.test(String(e && e.message));
+      res.status(unavailable ? 503 : 500).json({ error: unavailable ? "L'assistant est momentanément indisponible. Réessaie dans quelques minutes." : "Impossible de traiter la question pour l'instant." });
+    }
+  });
+
+  /* ---------- Admin : base de connaissances ---------- */
+  router.post('/admin/kb/ingest', requireAdmin, adminLimiter, async (req, res) => {
+    const p = IngestSchema.safeParse(req.body);
+    if (!p.success) return bad(res, p);
+    try {
+      const r = await ingestDocument({ docId: p.data.doc_id, title: p.data.title, text: p.data.text, sourceUrl: p.data.source_url || null });
+      res.json({ ok: true, ...r });
+    } catch (e) { fail(res, e, 'kb/ingest'); }
+  });
+
+  router.get('/admin/kb/docs', requireAdmin, adminLimiter, async (_req, res) => {
+    try { res.json({ docs: await listDocuments() }); } catch (e) { fail(res, e, 'kb/docs'); }
+  });
+
+  router.delete('/admin/kb/docs/:docId', requireAdmin, adminLimiter, async (req, res) => {
+    const p = uuid.safeParse(req.params.docId);
+    if (!p.success) return res.status(400).json({ error: 'Identifiant invalide.' });
+    try { await deleteDocument(p.data); res.json({ ok: true }); } catch (e) { fail(res, e, 'kb/docs delete'); }
+  });
+
+  /* ---------- Admin : questions sans réponse ---------- */
+  router.get('/admin/kb/unanswered', requireAdmin, adminLimiter, async (req, res) => {
+    try { res.json({ questions: await listUnanswered(req.query.status) }); } catch (e) { fail(res, e, 'kb/unanswered'); }
+  });
+
+  router.patch('/admin/kb/unanswered/:id', requireAdmin, adminLimiter, async (req, res) => {
+    const id = uuid.safeParse(req.params.id), body = StatusSchema.safeParse(req.body);
+    if (!id.success || !body.success) return res.status(400).json({ error: 'Données invalides.' });
+    try { await setUnansweredStatus(id.data, body.data.status); res.json({ ok: true }); } catch (e) { fail(res, e, 'kb/unanswered patch'); }
+  });
+
+  router.delete('/admin/kb/unanswered/:id', requireAdmin, adminLimiter, async (req, res) => {
+    const id = uuid.safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ error: 'Identifiant invalide.' });
+    try { await deleteUnanswered(id.data); res.json({ ok: true }); } catch (e) { fail(res, e, 'kb/unanswered delete'); }
+  });
+
+  return router;
+}

@@ -19,6 +19,8 @@ import {
 // ← AI ENGINE : imports
 import { createAiRouter } from './routes/ai.routes.js';
 import { createProfileCodesRouter } from './routes/profile-codes.routes.js';
+import { createPdfTempRouters } from './routes/pdf-temp.routes.js';   // Module 2 : PDF → URL temporaire pour l'APK
+import { createRagRouter } from './routes/rag.routes.js';               // Module 1 : assistant « cours uniquement »
 import { ai } from './services/ai/index.js';
 
 const app = express();
@@ -213,7 +215,7 @@ const PUBLIC_FILES = new Set([
   'favicon.png', 'favicon.ico', 'site.png', 'og-image.png', 'Revisio.apk',
   'a11y.js', 'admin-extras.js', 'community-voice.js', 'consent.js', 'dark-mode.js', 'download-android.js',
   'global-search.js', 'pdf-export.js', 'progress.js', 'push-client.js', 'question-comments.js',
-  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'library-extra.js', 'course-download.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js'
+  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'library-extra.js', 'course-download.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js', 'ai-tutor.js'
 ]);
 const PUBLIC_DIRS = ['icons/', 'public/'];
 function isPublicAsset(reqPath) {
@@ -410,7 +412,12 @@ app.post('/api/admin/settings/reminders', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Module 2 : GET /dl/:jeton/:nom est public (DownloadManager n'envoie pas d'en-tête Authorization) ; le jeton aléatoire fait office d'autorisation.
+const pdfTemp = createPdfTempRouters({ limiter });
+app.use(pdfTemp.publicRouter);
+
 app.use('/api', authenticate);
+app.use('/api', pdfTemp.apiRouter);   // POST /api/pdf-temp (connecté)
 app.use('/api/generate-post-test', generateUserLimiter);
 app.use('/api/admin/users', adminUsersLimiter, adminUsersWriteLimiter);
 
@@ -419,6 +426,7 @@ app.use('/api/admin/users', adminUsersLimiter, adminUsersWriteLimiter);
 // ==========================================
 const aiRouter = createAiRouter({ authenticate, requireAdmin, validate, limiter });
 app.use('/api', aiRouter);
+app.use('/api', createRagRouter({ requireAdmin, limiter }));   // Module 1 : /api/tutor/ask + /api/admin/kb/*
 app.use('/api', createProfileCodesRouter({ requireAdmin, supabaseAdmin, limiter }));   // codes temporaires de modification du profil
 logger.info('Révisio AI Engine monté sur /api');
 

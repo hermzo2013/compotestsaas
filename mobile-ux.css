@@ -536,3 +536,64 @@ html.dark .rv-hidden-badge{background:#78350F;color:#FDE68A}
 .rv-ip-card{display:flex;align-items:center;gap:10px;padding:8px 0}
 .rv-ip-card + .rv-ip-card{border-top:1px solid var(--line,#E5E7EB)}
 .rv-ip-card .rv-main{flex:1;min-width:0}
+
+/* =====================================================================
+   MODULE 4 — Menu profil : groupes séparés + lisibilité en mode sombre
+   Groupes : Compte · Préférences · Admin · Actions · Déconnexion
+   (séparateurs 100 % CSS : aucun HTML en plus dans index.html ; un séparateur disparaît
+    tout seul quand son bouton est masqué, ex. « Panneau Admin » pour un étudiant)
+   ===================================================================== */
+#profileMenu #pmProfile,
+#profileMenu #globalSearchBtn,
+#profileMenu #adminBtn,
+#profileMenu #pwdBtn,
+#profileMenu #pwdBtn[style*="none"] + #apkBtn{
+  position:relative;
+  margin-top:20px;
+  border-top:1px solid var(--line,#E5E7EB) !important;
+  border-radius:0 0 10px 10px !important;
+}
+/* « Mon profil » ouvre la liste : le trait existe déjà sous l'en-tête → pas de double trait */
+#profileMenu #pmProfile{margin-top:16px;border-top:0 !important;border-radius:10px !important}
+/* Petit titre de groupe, posé dans la marge au-dessus du séparateur */
+#profileMenu #pmProfile::before,
+#profileMenu #globalSearchBtn::before,
+#profileMenu #adminBtn::before,
+#profileMenu #pwdBtn::before,
+#profileMenu #pwdBtn[style*="none"] + #apkBtn::before{
+  position:absolute;left:12px;top:-15px;
+  font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--rv-sub);pointer-events:none;line-height:1;
+}
+#profileMenu #pmProfile::before{content:"Compte";top:-13px}
+#profileMenu #globalSearchBtn::before{content:"Préférences"}
+#profileMenu #adminBtn::before{content:"Admin"}
+#profileMenu #pwdBtn::before,
+#profileMenu #pwdBtn[style*="none"] + #apkBtn::before{content:"Actions"}
+/* Si « Panneau Admin » est caché et « Changer de mot de passe » aussi : le groupe Actions commence à « Télécharger » (règle ci-dessus). */
+/* Déconnexion : séparée et bien visible */
+#profileMenu #logoutBtn{margin-top:14px;font-weight:700}
+
+/* Lignes plus lisibles : icône + texte explicite sur une ligne, texte jamais coupé */
+#profileMenu button{white-space:normal;line-height:1.25}
+#profileMenu button:focus-visible{outline:2px solid #34D399;outline-offset:-2px}
+
+/* ---------- Mode sombre : contrastes (≥ 4,5:1 sur fond #1E293B) ---------- */
+html.dark .profile-menu{background:#1E293B;border-color:#334155;box-shadow:0 12px 32px rgba(0,0,0,.6)}
+html.dark .profile-menu .pm-head{border-bottom-color:#334155}
+html.dark #profileMenu button{color:#F1F5F9 !important}
+html.dark #profileMenu button:hover,
+html.dark #profileMenu button:focus-visible{background:rgba(52,211,153,.18) !important}
+html.dark #profileMenu #pmProfile,
+html.dark #profileMenu #globalSearchBtn,
+html.dark #profileMenu #adminBtn,
+html.dark #profileMenu #pwdBtn,
+html.dark #profileMenu #pwdBtn[style*="none"] + #apkBtn{border-top-color:#334155 !important}
+html.dark #profileMenu #pmProfile{border-top:0 !important}
+html.dark #profileMenu #pmProfile::before,
+html.dark #profileMenu #globalSearchBtn::before,
+html.dark #profileMenu #adminBtn::before,
+html.dark #profileMenu #pwdBtn::before,
+html.dark #profileMenu #pwdBtn[style*="none"] + #apkBtn::before{color:#94A3B8}
+html.dark #profileMenu #logoutBtn{color:#FCA5A5 !important;border-top-color:#334155 !important}
+html.dark #profileMenu #logoutBtn:hover{background:rgba(248,113,113,.16) !important}

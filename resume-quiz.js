@@ -247,6 +247,8 @@
     if (tab) new MutationObserver(function () { if (!tab.classList.contains('hide')) renderInProgress(); }).observe(tab, { attributes: true, attributeFilter: ['class'] });
     window.addEventListener('storage', function (e) { if (e.key && e.key.indexOf(PREFIX) === 0) refreshUI(); });
   }
+  /* Filet : si startExam n'existait pas encore au moment de initUI (chargement tardif), on réinstalle la garde « Reprendre / Recommencer » au "load". */
+  window.addEventListener('load', installGuard);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initUI); else initUI();
 
   window.ResumeQuiz = { save, load, clear, hasPending, list, showBanner, sync, pull, flush, refreshUI, renderInProgress, askResume };

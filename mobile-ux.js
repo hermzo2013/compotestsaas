@@ -300,3 +300,32 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   window.RevisioMobileUX = { syncState: syncState, openCourseForm: openCourseForm, closeCourseForm: closeCourseForm };
 })();
+
+/* ===== MODULE 4 — Menu profil : le bouton « Thème » affiche l'état courant ====================================
+   « 🌙 Thème (Clair) » ou « ☀️ Thème (Sombre) ».
+   Pourquoi un observateur : trois morceaux de code existants (index.html ×2 + dark-mode.js) réécrivent le texte du
+   bouton avec un simple emoji à chaque bascule. Le MutationObserver remet le libellé complet juste après,
+   sans toucher à leur logique (et sans boucle : on n'écrit que si le texte est différent). */
+(function () {
+  'use strict';
+  function render() {
+    var b = document.getElementById('darkModeBtn');
+    if (!b) return;
+    var dark = document.documentElement.classList.contains('dark');
+    var label = dark ? '☀️ Thème (Sombre)' : '🌙 Thème (Clair)';
+    if (b.textContent !== label) b.textContent = label;
+    var hint = dark ? 'Passer en mode clair' : 'Passer en mode sombre';
+    if (b.getAttribute('title') !== hint) b.setAttribute('title', hint);
+    /* Le nom accessible = le texte visible (« Thème (Clair) ») : on retire l'aria-label que l'ancien code remet à chaque bascule */
+    if (b.hasAttribute('aria-label')) b.removeAttribute('aria-label');
+  }
+  function init() {
+    var b = document.getElementById('darkModeBtn');
+    if (!b) return;
+    new MutationObserver(render).observe(b, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+    new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('revisio:theme', render);
+    render();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();

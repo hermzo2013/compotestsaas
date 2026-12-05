@@ -1324,11 +1324,11 @@ html.dark .auth-btn,html.dark .auth-overlay{background:linear-gradient(135deg,#0
         <button type="button" id="pmProfile">👤 Mon profil</button>
         <button type="button" id="pmInbox">📬 Mes notifications</button>
         <button id="pushBtn" style="display:none">🔔 Activer les notifications</button>
-        <button id="globalSearchBtn" type="button" aria-label="Recherche globale" title="Rechercher (Ctrl+K)">🔍 Recherche</button>
-        <button id="darkModeBtn" type="button" aria-label="Activer le mode sombre" aria-pressed="false" title="Basculer le thème">🌙 Thème</button>
-        <button id="adminBtn" class="btn-admin" style="display:none">⚙️ Admin</button>
-        <button id="pwdBtn" style="display:none">🔑 Mot de passe</button>
-        <button id="apkBtn" class="btn-download-apk" type="button" title="Télécharger la version Android">📥 Version Android</button>
+        <button id="globalSearchBtn" type="button" aria-label="Recherche globale" title="Rechercher (Ctrl+K)">🔍 Recherche globale</button>
+        <button id="darkModeBtn" type="button" aria-label="Activer le mode sombre" aria-pressed="false" title="Basculer le thème">🌙 Thème (Clair)</button>
+        <button id="adminBtn" class="btn-admin" style="display:none">⚙️ Panneau Admin</button>
+        <button id="pwdBtn" style="display:none">🔑 Changer de mot de passe</button>
+        <button id="apkBtn" class="btn-download-apk" type="button" title="Télécharger la version Android">📥 Télécharger l'application</button>
         <button id="logoutBtn" style="display:none">Déconnexion</button>
       </div>
     </div>
@@ -3514,7 +3514,7 @@ window.moveSelectedQuizzes = moveSelectedQuizzes;
 
 function quizForExam(q) {
   return {
-    title: q.title, questions: q.questions,
+    id: q.id, title: q.title, questions: q.questions,
     display_mode: q.display_mode || 'NORMAL',
     blocks: Array.isArray(q.blocks) ? q.blocks : [],
     seconds_per_question: q.seconds_per_question || null,
@@ -6151,6 +6151,7 @@ $('scoreHomeBtn').addEventListener('click', () => closeExamView());
 <script src="/download-android.js" defer></script>
 <script src="/pagination.js" defer></script>
 <script src="/mobile-ux.js" defer></script>
+<script src="/ai-tutor.js" defer></script>
 <script src="/profile.js" defer></script>
 <script src="/community-page.js" defer></script>
 <script src="/photos.js" defer></script>
