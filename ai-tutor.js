@@ -53,6 +53,8 @@
       '.rv-tutor-m.u{align-self:flex-end;background:#059669;color:#fff}' +
       '.rv-tutor-m.a{align-self:flex-start;background:rgba(128,128,128,.14)}' +
       '.rv-tutor-m.refused{border:1px solid #F59E0B}' +
+      '.rv-tutor-m.thinking{font-style:italic;animation:rvTutorPulse 1.2s ease-in-out infinite}' +
+      '@keyframes rvTutorPulse{0%,100%{opacity:.45}50%{opacity:1}}' +
       '.rv-tutor-src{margin-top:8px;padding-top:6px;border-top:1px solid rgba(128,128,128,.35);font-size:12px;color:var(--rv-sub,#6B7280);white-space:normal}' +
       '.rv-tutor-src a{color:inherit;text-decoration:underline}' +
       '.rv-tutor-form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line,#E5E7EB)}' +
@@ -69,11 +71,21 @@
   }
 
   /* ====================== 1) COMMUNAUTÉ ====================== */
-  var chat = { busy: false };
+  var HISTORY_MAX = 3;                       // derniers échanges gardés en mémoire et renvoyés avec chaque question
+  var chat = { busy: false, history: [] };   // history : [{ q: question de l'étudiant, a: réponse de l'assistant }]
+
+  /* Mémorise un échange réussi. On ignore les refus et les politesses : ils n'apprennent rien sur le sujet en cours
+     (un « Je ne trouve pas… » comme contexte ferait croire au serveur que le sujet est inconnu). Mémoire = cette fenêtre de chat seulement. */
+  function rememberExchange(q, r) {
+    if (!r || r.refused || r.mode === 'conversation' || !r.answer) return;
+    chat.history.push({ q: q, a: r.answer });
+    while (chat.history.length > HISTORY_MAX) chat.history.shift();
+  }
 
   function addMsg(kind, text, extra) {
     var list = $('rvTutorMsgs'); if (!list) return null;
-    var m = document.createElement('div'); m.className = 'rv-tutor-m ' + kind + (extra && extra.refused ? ' refused' : '');
+    var m = document.createElement('div'); m.className = 'rv-tutor-m ' + kind + (extra && extra.refused ? ' refused' : '') + (extra && extra.thinking ? ' thinking' : '');
+    if (extra && extra.thinking) m.setAttribute('role', 'status');
     m.textContent = text;                                   // textContent : jamais de HTML injecté
     if (extra && extra.sources && extra.sources.length) {
       var s = document.createElement('div'); s.className = 'rv-tutor-src';
@@ -91,7 +103,7 @@
     return m;
   }
 
-  function closeChat() { var o = $('rvTutorOv'); if (o) o.remove(); document.removeEventListener('keydown', onEsc); }
+  function closeChat() { chat.history = []; var o = $('rvTutorOv'); if (o) o.remove(); document.removeEventListener('keydown', onEsc); }
   function onEsc(e) { if (e.key === 'Escape') closeChat(); }
 
   async function send() {
@@ -100,9 +112,10 @@
     var q = input.value.trim(); if (q.length < 3) return;
     chat.busy = true; btn.disabled = true; input.value = '';
     addMsg('u', q);
-    var wait = addMsg('a', '⏳ Recherche dans les cours…');
+    var wait = addMsg('a', 'L\u2019assistant réfléchit...', { thinking: true });
     try {
-      var r = await api('/api/tutor/ask', { method: 'POST', body: { question: q } });
+      var r = await api('/api/tutor/ask', { method: 'POST', body: { question: q, history: chat.history.slice(-HISTORY_MAX) } });   // historique AVANT l'échange en cours
+      rememberExchange(q, r);
       if (wait) wait.remove();
       addMsg('a', r.answer, { sources: r.sources, refused: r.refused });
     } catch (e) {
@@ -293,5 +306,5 @@
   /* ====================== Démarrage ====================== */
   function init() { injectCommunityButton(); buildAdminTab(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText };
+  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText, _chat: chat, _remember: rememberExchange };
 })();

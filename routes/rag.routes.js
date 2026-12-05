@@ -1,7 +1,7 @@
 /**
  * routes/rag.routes.js — MODULE 1 : routes de l'assistant « cours uniquement »
  *
- *   POST   /api/tutor/ask                      (connecté)  { question } → { answer, refused, sources[] }
+ *   POST   /api/tutor/ask                      (connecté)  { question, history? } → { answer, refused, sources[], rewritten? }
  *   POST   /api/admin/kb/ingest                (admin)     { doc_id, title, text, source_url? }
  *   POST   /api/admin/kb/preview-chunks        (admin)     { text } → découpage qui SERAIT appliqué (rien n'est stocké, aucun appel IA)
  *   GET    /api/admin/kb/docs                  (admin)
@@ -21,7 +21,11 @@ import { askTutor, ingestDocument, listDocuments, deleteDocument, listUnanswered
 const log = childLogger('rag-routes');
 const uuid = z.string().uuid();
 
-const AskSchema = z.object({ question: z.string().trim().min(3).max(1000) });
+// history : les 3 derniers échanges (le serveur re-tronque et nettoie : sanitizeHistory)
+const AskSchema = z.object({
+  question: z.string().trim().min(3).max(1000),
+  history: z.array(z.object({ q: z.string().max(2000), a: z.string().max(6000) })).max(6).optional()
+});
 const IngestSchema = z.object({
   doc_id: uuid,
   title: z.string().trim().min(1).max(200),
@@ -47,7 +51,7 @@ export function createRagRouter({ requireAdmin, limiter }) {
     const p = AskSchema.safeParse(req.body);
     if (!p.success) return bad(res, p);
     try {
-      res.json(await askTutor({ question: p.data.question, userId: req.user.id }));
+      res.json(await askTutor({ question: p.data.question, userId: req.user.id, history: p.data.history }));
     } catch (e) {
       log.error({ err: String(e && e.message || e).slice(0, 300) }, 'tutor/ask');
       const unavailable = /Aucun fournisseur IA|Tous les fournisseurs IA|quota/i.test(String(e && e.message));

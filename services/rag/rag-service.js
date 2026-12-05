@@ -10,7 +10,8 @@
  *   3. Si l'IA répond par le refus (ou n'en respecte pas le format), la réponse renvoyée est le refus exact + question enregistrée.
  *
  * Chaîne complète d'une question :
- *   politesse ? (conversation.js, aucun appel réseau) → recherche HYBRIDE vectoriel + plein texte, fusion RRF (SQL match_knowledge_base,
+ *   politesse ? (conversation.js, aucun appel réseau) → question de suivi ? reformulée en question autonome (followup.js + petit appel IA)
+ *   → recherche HYBRIDE vectoriel + plein texte, fusion RRF (SQL match_knowledge_base,
  *   ou repli JS) → RERANKING par mots-clés (ranking.js, 3-4 passages gardés) → IA avec prompt strict → sources citées.
  */
 import { loadAiConfig } from '../ai/ai-config.js';
@@ -20,6 +21,7 @@ import { childLogger } from '../../logger.js';
 import { chunkText, chunkStats } from './chunker.js';
 import { detectConversational, REPLIES, isCannedReply } from './conversation.js';
 import { rerank, rrfFuse } from './ranking.js';
+import { sanitizeHistory, formatHistory, needsRewrite, buildRewriteMessages, cleanRewrite, fallbackRewrite } from './followup.js';
 
 export { chunkText, chunkStats };       // le découpage vit dans chunker.js (fonction pure, testable)
 
@@ -40,6 +42,12 @@ const SYSTEM_PROMPT_CONVERSATION =
   "\n- Si l'étudiant demande qui tu es, ce que tu fais ou à quoi tu sers, réponds EXACTEMENT : '" + REPLIES.identity + "'" +
   "\nDès que le message contient une vraie question, ces exceptions ne s'appliquent plus : réponds uniquement à partir des extraits, ou par la phrase de refus. " +
   "Ne réponds jamais à une question de culture générale, d'actualité, de calcul ou de programmation qui n'est pas dans les extraits.";
+
+/* Ajouté UNIQUEMENT quand une conversation est en cours : l'historique aide à comprendre la question, jamais à y répondre. */
+const SYSTEM_PROMPT_HISTORY =
+  "\n\nHistorique : les derniers échanges servent UNIQUEMENT à comprendre de quoi parle la question actuelle (sujet sous-entendu, pronoms comme « il », « ça »). " +
+  "Ne les utilise JAMAIS comme source d'information : tes réponses viennent exclusivement des extraits. " +
+  "Si les extraits ne répondent pas à la question actuelle, même si l'historique en parlait, réponds par la phrase de refus.";
 
 const SYSTEM_PROMPT_FORMAT =
   "\n\nRègles de forme : réponds en français, de façon claire et concise. " +
@@ -230,27 +238,66 @@ export async function deleteUnanswered(id) {
 const norm = (t) => String(t || '').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
 const isRefusal = (t) => { const n = norm(t); return n.includes('je ne trouve pas cette information dans les cours disponibles') || n === norm(REFUSAL); };
 
-export async function askTutor({ question, userId }) {
+/**
+ * ÉTAPE 2 — Question autonome pour la recherche.
+ * Sans historique, ou si la question est déjà complète (heuristique) : aucun appel IA, la question reste telle quelle.
+ * Sinon : petit appel IA dédié (tâche « rag_rewrite », température 0, ≤ 100 tokens) ; en cas de panne ou de sortie inutilisable,
+ * repli sans IA qui rattache le sujet de la dernière question.
+ * @returns {Promise<{text:string, how:'none'|'llm'|'heuristic'}>}
+ */
+export async function standaloneQuestion(question, history, userId) {
+  if (!history.length || !needsRewrite(question)) return { text: question, how: 'none' };
+  try {
+    const r = await runTask({
+      taskName: 'rag_rewrite',
+      cachePayload: { v: 1, q: norm(question), h: history.map((x) => norm(x.q) + '>' + norm(x.a).slice(0, 80)).join('|') },
+      execute: async (provider, o) => {
+        const res = await provider.chat(buildRewriteMessages(question, history), { temperature: 0, maxTokens: 100, signal: o && o.signal });
+        return { answer: res.content, _usage: res.usage, _raw: res.raw };
+      },
+      userId
+    });
+    const text = cleanRewrite(r.answer);
+    if (text) return { text, how: 'llm' };
+  } catch (e) { log.warn({ err: String(e && e.message || e).slice(0, 200) }, 'reformulation IA indisponible → repli heuristique'); }
+  return { text: fallbackRewrite(question, history), how: 'heuristic' };
+}
+
+/**
+ * @param {{question:string, userId:string, history?:Array<{q:string,a:string}>}} p
+ *   history : les derniers échanges (≤ 3) envoyés par le navigateur ; nettoyé ici avant tout usage.
+ */
+export async function askTutor({ question, userId, history: rawHistory }) {
   // PARTIE 1 : politesse (salutation / merci / identité) → réponse immédiate, ni embeddings, ni recherche, ni appel IA, ni « question sans réponse »
   const conv = detectConversational(question);
   if (conv.intent) return { answer: conv.reply, refused: false, sources: [], mode: 'conversation', intent: conv.intent };
   const q = String(conv.question || question || '').trim();      // salutation éventuelle déjà retirée : « Bonjour, c'est quoi… ? » → « c'est quoi… ? »
 
-  const { chunks, mode } = await retrieve(q);
+  // ÉTAPE 1 + 2 : historique nettoyé, puis question de suivi → question autonome (« Et les risques ? » → « Quels sont les risques de l'insolation ? »)
+  const history = sanitizeHistory(rawHistory);
+  const sq = await standaloneQuestion(q, history, userId);
+
+  const { chunks, mode } = await retrieve(sq.text);              // hybride + reranking sur la question AUTONOME
 
   if (!chunks.length) {                                  // niveau 1 : rien de pertinent après reranking → pas d'appel à l'IA
-    await logUnanswered(q, userId);
-    return { answer: REFUSAL, refused: true, sources: [], mode };
+    await logUnanswered(sq.how === 'none' ? q : sq.text, userId);   // l'admin voit la question complète, pas « Et les risques ? »
+    return { answer: REFUSAL, refused: true, sources: [], mode, ...(sq.how !== 'none' && { rewritten: sq.text }) };
   }
 
   const context = chunks.map((c, i) => `[${i + 1}] (Source : ${c.title})\n${c.content}`).join('\n\n---\n\n');
+  const userContent = history.length
+    ? `Voici les derniers échanges :\n${formatHistory(history)}\n\nQuestion actuelle de l'utilisateur : ${q}\n` +
+      (sq.how !== 'none' ? `(Question reformulée pour la recherche dans les cours : ${sq.text})\n` : '') +
+      `\nRéponds en te basant sur les cours, en tenant compte du contexte.`
+    : q;
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT + SYSTEM_PROMPT_CONVERSATION + SYSTEM_PROMPT_FORMAT + '\n\nEXTRAITS :\n' + context },
-    { role: 'user', content: q }
+    { role: 'system', content: SYSTEM_PROMPT + SYSTEM_PROMPT_CONVERSATION + (history.length ? SYSTEM_PROMPT_HISTORY : '') + SYSTEM_PROMPT_FORMAT + '\n\nEXTRAITS :\n' + context },
+    { role: 'user', content: userContent }
   ];
   const result = await runTask({
     taskName: 'rag_tutor',
-    cachePayload: { v: 2, q: norm(q), ids: chunks.map((c) => c.id) },   // v2 : prompt modifié ; la clé change aussi si le contenu de la base change
+    // La clé change si la question autonome, l'historique ou le contenu de la base changent
+    cachePayload: { v: 3, q: norm(q), sq: norm(sq.text), h: history.map((x) => norm(x.q) + '>' + norm(x.a).slice(0, 80)).join('|'), ids: chunks.map((c) => c.id) },
     execute: async (provider, o) => {
       const r = await provider.chat(messages, { temperature: 0, maxTokens: 900, signal: o && o.signal });
       return { answer: r.content, _usage: r.usage, _raw: r.raw };
@@ -259,9 +306,10 @@ export async function askTutor({ question, userId }) {
   });
 
   const text = String(result.answer || '').trim();
+  const extra = sq.how !== 'none' ? { rewritten: sq.text } : {};
   if (!text || isRefusal(text)) {                       // niveau 3 : l'IA elle-même ne trouve pas la réponse
-    await logUnanswered(q, userId);
-    return { answer: REFUSAL, refused: true, sources: [], mode };
+    await logUnanswered(sq.how === 'none' ? q : sq.text, userId);
+    return { answer: REFUSAL, refused: true, sources: [], mode, ...extra };
   }
   if (isCannedReply(text)) return { answer: text, refused: false, sources: [], mode: 'conversation' };   // l'IA a reconnu une politesse : pas de source
 
@@ -269,5 +317,5 @@ export async function askTutor({ question, userId }) {
   const cited = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= chunks.length))];
   const used = cited.length ? cited : [1];
   const sources = used.map((n) => ({ n, title: chunks[n - 1].title, source_url: chunks[n - 1].source_url || null }));
-  return { answer: text, refused: false, sources, mode };
+  return { answer: text, refused: false, sources, mode, ...extra };
 }

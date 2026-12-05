@@ -53,4 +53,12 @@ ok('M1 admin : extraction PDF garde paragraphes et colonnes', () => {
   const txt = win.AiTutor._pageToText([it('Ligne un', 10, 700), it('suite', 60, 700), it('Ligne deux', 10, 688), it('Nouveau paragraphe', 10, 660), it('Na', 10, 648), it('135-145', 200, 648)]);
   assert.equal(txt, 'Ligne un suite\nLigne deux\n\nNouveau paragraphe\nNa   135-145');
 });
+ok('Suivi : l’interface garde les 3 derniers échanges réussis (ni refus ni politesse) et affiche « L’assistant réfléchit... »', () => {
+  const win = { addEventListener() {}, matchMedia() { return {}; } };
+  vm.runInNewContext(read('ai-tutor.js'), { window: win, document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, console });
+  const T = win.AiTutor; for (let i = 1; i <= 5; i++) T._remember('q' + i, { answer: 'a' + i, refused: false, mode: 'hybrid' });
+  T._remember('hors cours', { answer: 'Je ne trouve pas…', refused: true }); T._remember('merci', { answer: 'Avec plaisir', refused: false, mode: 'conversation' });
+  assert.equal(JSON.stringify(T._chat.history.map((h) => h.q)), '["q3","q4","q5"]');
+  const src = read('ai-tutor.js'); assert.ok(src.includes('réfléchit...')); assert.ok(src.includes('history: chat.history.slice(-HISTORY_MAX)'));
+});
 console.log(n + ' tests OK');
