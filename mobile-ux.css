@@ -597,3 +597,75 @@ html.dark #profileMenu #pwdBtn::before,
 html.dark #profileMenu #pwdBtn[style*="none"] + #apkBtn::before{color:#94A3B8}
 html.dark #profileMenu #logoutBtn{color:#FCA5A5 !important;border-top-color:#334155 !important}
 html.dark #profileMenu #logoutBtn:hover{background:rgba(248,113,113,.16) !important}
+
+/* =====================================================================
+   MODULE 5 — Design « premium » : icônes SVG fines, onglet actif en pastille, menu profil, boutons d'action
+   (les icônes sont posées par icons.js ; sans lui, les anciens rendus restent en place)
+   ===================================================================== */
+
+/* ---- 1) Style de base des icônes SVG (trait fin, couleur = celle du texte) ---- */
+.icon{
+  width:22px;height:22px;
+  stroke:currentColor;stroke-width:2;fill:none;
+  stroke-linecap:round;stroke-linejoin:round;
+  vertical-align:middle;margin-right:6px;flex:0 0 auto;
+  transition:stroke .2s ease,color .2s ease,transform .15s ease;
+}
+button .icon,summary .icon,a .icon{width:18px;height:18px}      /* dans un bouton : taille du texte */
+.icon:only-child{margin-right:0}                                  /* bouton à icône seule */
+:where(button.has-ico){display:inline-flex;align-items:center;justify-content:center}   /* :where() = aucune priorité, ne casse pas les display existants */
+
+/* ---- 2) MENU DU BAS : onglet actif = icône + texte verts sur une pastille vert pâle ---- */
+.tabs{transition:background-color .2s ease}
+.tabs .tab{transition:color .2s ease;color:var(--rv-sub)}         /* inactif : gris */
+.tabs .tab::after,.tabs .tab.active::after{display:none !important}   /* l'ancien petit point est remplacé par la pastille */
+html.rv-icons .tabs .tab .tab-ico{
+  -webkit-mask:none;mask:none;background:transparent;              /* l'ancien masque ne sert plus : le SVG prend le relais */
+  display:flex;align-items:center;justify-content:center;
+  width:54px;height:30px;border-radius:15px;                       /* la pastille = le conteneur de l'icône : toujours alignée dessus */
+  transition:background-color .2s ease;z-index:1;
+}
+html.rv-icons .tabs .tab .tab-ico .icon{width:22px;height:22px;margin:0;stroke-width:1.75}   /* trait un peu plus fin que les boutons */
+html.rv-icons .tabs .tab:hover .tab-ico{background:rgba(100,116,139,.10)}                    /* survol (souris) : pastille grise discrète */
+html.rv-icons .tabs .tab.active .tab-ico,
+html.rv-icons .tabs .tab.active:hover .tab-ico{background:rgba(4,120,87,.13)}                /* actif : pastille vert pâle */
+.tabs .tab.active,.tabs .tab.active:hover,.tabs .tab.active:focus{color:var(--blue-btn)}      /* actif : texte vert (marque) */
+.tab.active .icon{stroke:var(--blue-btn)}                                                      /* actif : icône verte */
+html.rv-icons .tabs .tab:active .tab-ico .icon{transform:scale(.88)}                           /* retour tactile au toucher */
+html.dark .tabs .tab.active,html.dark .tabs .tab.active:hover,html.dark .tabs .tab.active:focus{color:#34D399}
+html.dark .tab.active .icon{stroke:#34D399}
+html.dark.rv-icons .tabs .tab.active .tab-ico,
+html.dark.rv-icons .tabs .tab.active:hover .tab-ico{background:rgba(52,211,153,.16)}
+html.dark.rv-icons .tabs .tab:hover .tab-ico{background:rgba(148,163,184,.12)}
+.tabs .tab:focus-visible{outline:2px solid #34D399;outline-offset:-2px}
+
+/* Libellés : les queues des lettres (q, g, p) étaient rognées (line-height 1.1 + overflow hidden) */
+.tabs .tab .tab-lbl{line-height:1.3;padding-bottom:1px}
+
+/* ---- 3) MENU PROFIL : icône à gauche (colonne alignée), texte à droite, survol doux ---- */
+.profile-menu{border-radius:18px;box-shadow:0 18px 48px rgba(15,23,42,.18),0 2px 6px rgba(15,23,42,.06)}
+#profileMenu button{gap:12px;border-radius:10px;transition:background-color .15s ease,color .15s ease}
+#profileMenu button > .icon{width:20px;height:20px;margin:0;flex:0 0 20px;color:var(--rv-sub);stroke-width:1.9}     /* même colonne pour toutes les icônes */
+#profileMenu button:hover > .icon,#profileMenu button:focus-visible > .icon{color:var(--blue-btn)}
+#profileMenu #logoutBtn > .icon{color:var(--red)}
+html.dark #profileMenu button > .icon{color:#94A3B8}
+html.dark #profileMenu button:hover > .icon,html.dark #profileMenu button:focus-visible > .icon{color:#34D399}
+html.dark #profileMenu #logoutBtn > .icon{color:#FCA5A5}
+html.dark .profile-menu{box-shadow:0 18px 48px rgba(0,0,0,.55)}
+
+/* ---- 4) BOUTONS D'ACTION (Lancer / Déplacer / Modifier / Supprimer) ----
+   Le système de boutons existant (pastille grise au repos, appui = teinte plus foncée) est conservé : il garde le bouton visible sur écran tactile.
+   Ici : icône SVG fine et grise, et — pour une VRAIE souris seulement — fond gris clair au survol. Sur tactile on ne met rien au survol
+   (c'était le défaut du « survol collant » après un toucher : voir le commentaire plus haut). */
+:is(html.dark, html) .btn-icon .icon{width:20px;height:20px;margin:0}
+@media (hover:hover) and (pointer:fine){
+  :is(html.dark, html) .btn-icon:is(:hover,:focus-visible){background:rgba(15,23,42,.11) !important;color:var(--rv-ink) !important}
+  html.dark .btn-icon:is(:hover,:focus-visible){background:rgba(248,250,252,.18) !important;color:#F8FAFC !important}
+  :is(html.dark, html) .btn-icon[title*="Supprimer"]:hover{color:var(--red) !important}               /* la corbeille rougit seulement l'icône */
+  html.dark .btn-icon[title*="Supprimer"]:hover{color:#FCA5A5 !important}
+}
+.btn-icon:focus-visible{outline:2px solid #34D399;outline-offset:1px}
+
+@media (prefers-reduced-motion:reduce){
+  .icon,.tabs .tab,html.rv-icons .tabs .tab .tab-ico,#profileMenu button,.btn-icon{transition:none !important}
+}

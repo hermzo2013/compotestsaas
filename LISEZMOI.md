@@ -105,3 +105,67 @@ Test manuel : « Qu'est-ce que l'insolation ? » puis « Et les risques ? » (le
 
 ## Tests
 `node tests/rag-flow.test.mjs` (23) et `node tests/modules-simple.test.mjs` (17). Manuel : question complète (chronomètre) puis « Et les risques ? » ; reposer la même question → réponse instantanée « ⚡ enregistrée sur cet appareil » ; 🔄 pour forcer.
+
+---
+# Mise à jour 5 — Recherche web de secours (Gemini + Google Search)
+
+## Fonctionnement
+1. Les **cours de l'admin passent TOUJOURS en premier** (recherche hybride + reranking + prompt strict, inchangés).
+2. Le web n'est tenté que si les cours n'ont rien de pertinent, ou si l'IA des cours conclut « pas dans les extraits ».
+3. Appel Gemini avec l'outil Google Search (`tools: [{ googleSearch: {} }]`) et le prompt demandé.
+4. Réponse acceptée **seulement si Google a fourni au moins une source** ; sinon refus habituel (« Je ne trouve pas cette information… »).
+5. Interface : badge « 🌐 Source externe (hors cours) », liens des sources, avertissement « ne vient pas des cours officiels ».
+6. La question est quand même enregistrée dans « Questions sans réponse » : l'admin voit quels cours manquent.
+
+## Sécurité / fiabilité
+- Liens affichés = sources du **grounding Google** (pas le texte du modèle). Dans le texte, une URL n'est gardée que si son site correspond à une source réellement consultée ; sinon elle est retirée.
+- Mention « provient d'internet » garantie (ajoutée par le serveur si le modèle l'oublie).
+- Plafonds : `RAG_WEB_PER_USER_DAY` (20) et `RAG_WEB_DAILY_MAX` (200) par jour UTC, délai `RAG_WEB_TIMEOUT_MS` (25000).
+- Réponses web mises en cache **2 h** seulement côté appareil (au lieu de 24 h), pour que l'ajout d'un cours reprenne la priorité.
+- Interrupteur : Admin > 📚 Cours IA > « 🌐 Recherche web de secours » (nécessite `supabase-ai-tutor-websearch.sql`), ou variable `WEB_FALLBACK=off`.
+
+## À faire
+1. Exécuter `supabase-ai-tutor-websearch.sql` (facultatif : sans lui la recherche web est active et seul `WEB_FALLBACK=off` la coupe).
+2. Vérifier que ta clé Gemini est active et que ton offre autorise la recherche Google (le « grounding » a son propre quota gratuit puis un tarif par requête).
+3. Redéployer. Tests : `node tests/rag-flow.test.mjs` (33) et `node tests/modules-simple.test.mjs` (20).
+4. Test manuel : « Quelle est la capitale de la Côte d'Ivoire ? » → badge bleu + lien ; une question qui est dans un cours → AUCUN badge.
+
+---
+# Mise à jour 6 — Design « premium » : icônes SVG, navigation, menu profil, boutons
+
+Aperçus réels (captures d'un vrai navigateur) : dossier `apercus/`.
+
+## Constat avant de commencer
+- Le menu du bas utilisait **déjà** des icônes SVG (masques CSS) : seul l'effet « pastille » manquait.
+- Il reste 63 emojis différents dans 142 boutons/onglets, générés à la fois dans index.html et par les gabarits JS (bibliothèque, pagination, profil…).
+  Les remplacer à la main aurait alourdi index.html et se serait défait à chaque réaffichage → **icons.js** le fait automatiquement.
+
+## Fichiers
+| Fichier | Rôle |
+|---|---|
+| icons.js (nouveau) | 59 icônes SVG fines (style Feather/Lucide), correspondance des 63 emojis, remplacement automatique (y compris boutons créés plus tard) |
+| mobile-ux.css | bloc « MODULE 5 » : style `.icon`, pastille de l'onglet actif, menu profil, survol des boutons d'action |
+| mobile-ux.js | le bouton Thème affiche « icône lune/soleil + Thème (Clair/Sombre) » |
+| index.html | **+1 ligne** : `<script src="/icons.js" defer>` (337 816 → 337 857 octets) |
+| server.js, sw.js | liste blanche `icons.js` ; APP_VERSION → revisio-v19 |
+| tests/icons-browser.test.mjs | test dans un vrai Chromium (10 vérifications) |
+
+## HTML du menu du bas (après remplacement ; le HTML source n'a pas changé)
+```html
+<div class="tabs">
+  <button class="tab active" data-tab="courses">
+    <i class="tab-ico"><svg class="icon" data-icon="book-open" viewBox="0 0 24 24" …>…</svg></i>
+    <span class="tab-lbl">Cours</span>
+  </button>
+  <!-- idem : library (grid), history (clock), progress (trending-up) -->
+</div>
+```
+Inactif : icône + texte gris. Actif : icône + texte verts (`var(--blue-btn)`, vert clair en mode sombre) sur une pastille `rgba(4,120,87,.13)`, transition `color .2s`.
+
+## Ce qui n'a PAS été remplacé (volontairement)
+- Le **contenu des quiz** (réponses, ✓ …) : jamais modifié (#examBody protégé).
+- Les emojis qui ne sont pas dans un bouton/onglet (titres comme « 🌍 Bibliothèque Publique », messages, bandeaux 📱 🍪) : étape suivante possible.
+- Un emoji sans icône associée reste tel quel.
+
+## À faire
+Redéployer (APP_VERSION change : les anciens fichiers sont purgés). Test : `node tests/modules-simple.test.mjs` (22) et, avec Playwright installé, `node tests/icons-browser.test.mjs` (10).

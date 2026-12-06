@@ -176,4 +176,21 @@ await ok('WEB admin : interrupteur dans l’onglet « 📚 Cours IA » (GET/PUT 
   const sv = read('services/rag/rag-service.js'); assert.ok(sv.includes('googleSearch: true')); assert.ok(read('services/ai/providers/gemini.provider.js').includes('config.tools = [{ googleSearch: {} }]'));
 });
 
+/* ================= Design premium : icônes SVG ================= */
+await ok('DESIGN icônes : chaque emoji mappé pointe vers une icône qui existe ; analyse « emoji + texte » ; pas de contenu modifié si inconnu', () => {
+  const win = {}; vm.runInNewContext(read('icons.js'), { window: win, document: { createElement: () => ({}), documentElement: { classList: { add() {} } }, body: null, addEventListener() {} }, console });
+  const I = win.RevisioIcons; assert.ok(I.names.length >= 55);
+  for (const [e, name] of Object.entries(I._emoji)) assert.ok(I._icons[name], e + ' → ' + name);
+  assert.equal(JSON.stringify(I.parse('🗑️ Supprimer')), '{"name":"trash","rest":"Supprimer"}'); assert.equal(I.parse('▶ Reprendre').name, 'play');
+  assert.equal(I.parse('🥳 inconnu'), null); assert.equal(I.parse('Supprimer 🗑️'), null);                // l'emoji doit être EN TÊTE
+  for (const [name, inner] of Object.entries(I._icons)) assert.equal((inner.match(/</g) || []).length, (inner.match(/>/g) || []).length, name);
+  assert.ok(!/<script|onerror|javascript:/i.test(JSON.stringify(I._icons)));                              // jeu d'icônes statique, aucun script
+});
+await ok('DESIGN CSS : pastille de l’onglet actif, transition 0.2 s, .icon conforme au cahier des charges, menu profil, survol souris', () => {
+  const css = read('mobile-ux.css');
+  for (const t of ['.icon{', 'stroke:currentColor;stroke-width:2;fill:none', 'stroke-linecap:round;stroke-linejoin:round', 'transition:color .2s ease', '.tab.active .icon{stroke:var(--blue-btn)}',
+    'rgba(4,120,87,.13)', '@media (hover:hover) and (pointer:fine)', '#profileMenu button > .icon', 'prefers-reduced-motion']) assert.ok(css.includes(t), t);
+  const h = read('index.html'); assert.ok(h.includes('<script src="/icons.js" defer></script>')); assert.ok(read('server.js').includes("'icons.js'"));
+});
+
 await Promise.resolve(); console.log(n + ' tests OK');

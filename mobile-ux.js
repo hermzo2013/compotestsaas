@@ -312,11 +312,21 @@
     var b = document.getElementById('darkModeBtn');
     if (!b) return;
     var dark = document.documentElement.classList.contains('dark');
-    var label = dark ? '☀️ Thème (Sombre)' : '🌙 Thème (Clair)';
-    if (b.textContent !== label) b.textContent = label;
+    var text = dark ? 'Thème (Sombre)' : 'Thème (Clair)', icon = dark ? 'sun' : 'moon';
+    var I = window.RevisioIcons;
+    if (I && I.make) {
+      /* Icône SVG + libellé. On compare l'état réel (icône + texte), pas le texte seul : icons.js et l'ancien code
+         (qui réécrit un simple emoji à chaque bascule) peuvent modifier le bouton ; on ne réécrit que si nécessaire → pas de boucle. */
+      var first = b.firstElementChild;
+      var ok = first && first.getAttribute && first.getAttribute('data-icon') === icon && b.textContent.trim() === text;
+      if (!ok) { b.textContent = ''; b.appendChild(I.make(icon)); b.appendChild(document.createTextNode(text)); b.classList.add('has-ico'); }
+    } else {
+      var label = (dark ? '☀️ ' : '🌙 ') + text;
+      if (b.textContent !== label) b.textContent = label;
+    }
     var hint = dark ? 'Passer en mode clair' : 'Passer en mode sombre';
     if (b.getAttribute('title') !== hint) b.setAttribute('title', hint);
-    /* Le nom accessible = le texte visible (« Thème (Clair) ») : on retire l'aria-label que l'ancien code remet à chaque bascule */
+    /* Le nom accessible = le texte visible : on retire l'aria-label que l'ancien code remet à chaque bascule */
     if (b.hasAttribute('aria-label')) b.removeAttribute('aria-label');
   }
   function init() {
