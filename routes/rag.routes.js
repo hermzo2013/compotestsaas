@@ -5,6 +5,7 @@
  *                                                              (Accept: application/x-ndjson → flux d'événements d'état, voir plus bas)
  *   POST   /api/admin/kb/ingest                (admin)     { doc_id, title, text, source_url? }
  *   POST   /api/admin/kb/preview-chunks        (admin)     { text } → découpage qui SERAIT appliqué (rien n'est stocké, aucun appel IA)
+ *   GET/PUT /api/admin/kb/web-search           (admin)     { enabled } — active/désactive la recherche web de secours
  *   GET    /api/admin/kb/docs                  (admin)
  *   DELETE /api/admin/kb/docs/:docId           (admin)
  *   GET    /api/admin/kb/unanswered?status=    (admin)
@@ -17,7 +18,7 @@ import express from 'express';
 import { z } from 'zod';
 import { childLogger } from '../logger.js';
 import { chunkText, chunkStats } from '../services/rag/chunker.js';
-import { askTutor, ingestDocument, listDocuments, deleteDocument, listUnanswered, setUnansweredStatus, deleteUnanswered } from '../services/rag/rag-service.js';
+import { askTutor, isWebSearchEnabled, setWebSearchEnabled, ingestDocument, listDocuments, deleteDocument, listUnanswered, setUnansweredStatus, deleteUnanswered } from '../services/rag/rag-service.js';
 
 const log = childLogger('rag-routes');
 const uuid = z.string().uuid();
@@ -35,6 +36,7 @@ const IngestSchema = z.object({
   source_url: z.string().trim().max(500).regex(/^https?:\/\/\S+$/i).nullable().optional().or(z.literal(''))
 });
 const PreviewSchema = z.object({ text: z.string().min(1).max(80000) });
+const WebSchema = z.object({ enabled: z.boolean() });
 const StatusSchema = z.object({ status: z.enum(['open', 'resolved']) });
 
 export function createRagRouter({ requireAdmin, limiter }) {
@@ -111,6 +113,17 @@ export function createRagRouter({ requireAdmin, limiter }) {
     if (!p.success) return bad(res, p);
     const chunks = chunkText(p.data.text);
     res.json({ stats: chunkStats(chunks), chunks: chunks.map((c, i) => ({ index: i, chars: c.length, text: c })) });
+  });
+
+  /* Recherche web de secours : interrupteur (ai_settings.web_search_enabled) */
+  router.get('/admin/kb/web-search', requireAdmin, adminLimiter, async (_req, res) => {
+    try { res.json({ enabled: await isWebSearchEnabled() }); } catch (e) { fail(res, e, 'kb/web-search'); }
+  });
+  router.put('/admin/kb/web-search', requireAdmin, adminLimiter, async (req, res) => {
+    const p = WebSchema.safeParse(req.body);
+    if (!p.success) return bad(res, p);
+    try { await setWebSearchEnabled(p.data.enabled); res.json({ ok: true, enabled: p.data.enabled }); }
+    catch (e) { res.status(500).json({ error: /web_search_enabled/.test(String(e.message)) ? 'Colonne manquante : exécute supabase-ai-tutor-websearch.sql dans Supabase.' : String(e.message).slice(0, 200) }); }
   });
 
   router.get('/admin/kb/docs', requireAdmin, adminLimiter, async (_req, res) => {

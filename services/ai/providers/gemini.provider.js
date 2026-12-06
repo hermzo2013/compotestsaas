@@ -66,6 +66,8 @@ export class GeminiProvider extends BaseProvider {
     // Vitesse : gemini-2.5-flash « réfléchit » par défaut (plusieurs secondes, et ces tokens rongent maxOutputTokens). thinkingBudget: 0 le coupe.
     // Réservé aux modèles 2.5 Flash : 2.5 Pro n'accepte pas 0 et les anciens modèles ne connaissent pas thinkingConfig.
     if (options.thinkingBudget !== undefined && /gemini-2\.5-flash/i.test(model)) config.thinkingConfig = { thinkingBudget: options.thinkingBudget };
+    // Recherche web de secours : outil « Google Search » (grounding). Les sources réellement consultées reviennent dans groundingMetadata.
+    if (options.googleSearch) config.tools = [{ googleSearch: {} }];
     if (options.signal) config.abortSignal = options.signal;   // le SDK (@google/genai) lit l'annulation ici
 
     try {
@@ -79,6 +81,12 @@ export class GeminiProvider extends BaseProvider {
       });
 
       const content = response.text || '';
+      // Sources web du grounding (liens fournis par Google, pas par le texte du modèle : le modèle peut inventer une URL, pas cette liste)
+      const gm = response.candidates && response.candidates[0] && response.candidates[0].groundingMetadata;
+      const grounding = gm ? {
+        sources: (gm.groundingChunks || []).filter((c) => c && c.web && c.web.uri).map((c) => ({ url: c.web.uri, title: c.web.title || '' })),
+        queries: gm.webSearchQueries || []
+      } : null;
       const usageMeta = response.usageMetadata || {};
       return {
         content,
@@ -87,6 +95,7 @@ export class GeminiProvider extends BaseProvider {
           completionTokens: usageMeta.candidatesTokenCount || 0,
           totalTokens: usageMeta.totalTokenCount || 0
         },
+        grounding,
         raw: response
       };
     } catch (e) {

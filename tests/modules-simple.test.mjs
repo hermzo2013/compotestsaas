@@ -137,4 +137,43 @@ await ok('OPT5/6 interface : « L’assistant réfléchit... / écrit... », pr�
   const src = read('ai-tutor.js'); for (const t of ['L\\u2019assistant réfléchit...', 'L\\u2019assistant écrit...', 'Recherche dans les cours...', "'/api/health'", 'application/x-ndjson']) assert.ok(src.includes(t), t);
 });
 
+/* ================= Recherche web de secours : interface ================= */
+const mkFakeDom = () => {
+  const el = (tag) => ({ tag, kids: [], attrs: {}, className: '', href: '', _t: null, set textContent(v) { this._t = v; this.kids = []; }, get textContent() { return this._t; },
+    setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.kids.push(c); return c; }, addEventListener() {}, remove() {}, scrollTop: 0, scrollHeight: 0 });
+  const list = el('div');
+  const document = { readyState: 'complete', getElementById: (id) => (id === 'rvTutorMsgs' ? list : null), createElement: el, createTextNode: (t) => ({ text: t }), querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
+  const flat = (n) => (n.text !== undefined ? n.text : (n._t || '') + (n.kids || []).map(flat).join(''));
+  const links = (n) => (n.kids ? [...(n.tag === 'a' ? [n] : []), ...n.kids.flatMap(links)] : []);
+  return { document, list, flat, links };
+};
+await ok('WEB interface : badge « 🌐 Source externe (hors cours) », liens https des sources, avertissement ; liens non-https ignorés', () => {
+  const d = mkFakeDom(), win = { addEventListener() {}, matchMedia() { return {}; }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.runInNewContext(read('ai-tutor.js'), { window: win, document: d.document, console });
+  win.AiTutor._renderAnswer('Quelle est la capitale de la Côte d’Ivoire ?', [], { answer: 'Yamoussoukro est la capitale.', refused: false, sources: [], origin: 'web',
+    web_sources: [{ url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc', title: 'wikipedia.org' }, { url: 'javascript:alert(1)', title: 'evil' }, { url: 'http://insecure.example', title: 'http' }] }, false);
+  const m = d.list.kids[0], txt = d.flat(m);
+  assert.ok(m.className.includes('web')); assert.ok(txt.includes('🌐 Source externe (hors cours)')); assert.ok(txt.includes('Yamoussoukro est la capitale.')); assert.ok(txt.includes('ne vient pas des cours officiels'));
+  const a = d.links(m); assert.equal(a.length, 1); assert.equal(a[0].textContent, '[1] wikipedia.org'); assert.match(a[0].href, /^https:\/\/vertexaisearch/); assert.equal(a[0].rel, 'noopener noreferrer'); assert.equal(a[0].target, '_blank');
+  // réponse issue des cours : AUCUN badge externe
+  win.AiTutor._renderAnswer('natrémie ?', [], { answer: 'Entre 135 et 145 [1].', refused: false, origin: 'course', sources: [{ n: 1, title: 'Ionogramme' }] }, false);
+  const c = d.list.kids[1], ct = d.flat(c); assert.ok(!ct.includes('Source externe')); assert.ok(!c.className.includes('web')); assert.ok(ct.includes('Ionogramme'));
+  // refus : ni badge ni lien web
+  win.AiTutor._renderAnswer('x ?', [], { answer: 'Je ne trouve pas cette information dans les cours disponibles sur Révisio.', refused: true, sources: [] }, false);
+  assert.ok(!d.flat(d.list.kids[2]).includes('Source externe'));
+});
+await ok('WEB cache : l’origine « web » et les sources sont conservées ; une réponse web expire en 2 h (les cours, en 24 h)', () => {
+  const store = {}, win = { addEventListener() {}, matchMedia() { return {}; }, localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } } };
+  vm.runInNewContext(read('ai-tutor.js'), { window: win, document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, console });
+  const C = win.AiTutor._cache, W = [{ url: 'https://vertexaisearch.cloud.google.com/x', title: 'wikipedia.org' }];
+  C.store('Capitale de la Côte d’Ivoire ?', [], { answer: 'Yamoussoukro', origin: 'web', web_sources: W, mode: 'web' }); C.store('Qu’est-ce que la natrémie ?', [], { answer: 'Le sodium', origin: 'course', mode: 'hybrid' });
+  const hit = C.lookup('capitale de la cote d ivoire', []); assert.equal(hit.o, 'web'); assert.equal(hit.w[0].title, 'wikipedia.org');
+  const list = JSON.parse(store.revisio_tutor_cache_v1); list.forEach((e) => { e.t = Date.now() - 3 * 3600 * 1000; }); store.revisio_tutor_cache_v1 = JSON.stringify(list);
+  assert.equal(C.lookup('capitale de la cote d ivoire', []), null); assert.equal(C.lookup('Qu’est-ce que la natrémie ?', []).a, 'Le sodium');
+});
+await ok('WEB admin : interrupteur dans l’onglet « 📚 Cours IA » (GET/PUT /api/admin/kb/web-search) et phase « recherche sur le web »', () => {
+  const src = read('ai-tutor.js'); for (const t of ['id="kbWeb"', "/api/admin/kb/web-search", "method: 'PUT'", 'searching_web', 'Recherche web de secours']) assert.ok(src.includes(t), t);
+  const sv = read('services/rag/rag-service.js'); assert.ok(sv.includes('googleSearch: true')); assert.ok(read('services/ai/providers/gemini.provider.js').includes('config.tools = [{ googleSearch: {} }]'));
+});
+
 await Promise.resolve(); console.log(n + ' tests OK');

@@ -5,9 +5,9 @@ import { registerHooks } from 'node:module'; import assert from 'node:assert/str
 const stubs = {
   'logger.js': `export const childLogger = () => ({ warn(){}, error(){}, info(){}, debug(){} });`,
   'ai-config.js': `export async function loadAiConfig(){ return { providers: [{ provider_name: 'gemini', enabled: true }] }; }`,
-  'index.js': `export function createProvider(){ return { apiKey: 'FAKE', baseUrl: 'https://gemini.test/v1beta', name: 'gemini', chat: async (messages, options) => ({ content: await globalThis.__chat(messages, options) }) }; }`,
+  'index.js': `export function createProvider(){ return { apiKey: 'FAKE', baseUrl: 'https://gemini.test/v1beta', name: 'gemini', chat: async (messages, options) => { const out = await globalThis.__chat(messages, options); return typeof out === 'string' ? { content: out } : out; } }; }`,
   // runTask simulé : comme le vrai, il appelle execute(provider) et remonte l'erreur si elle échoue
-  'ai-router.js': `export async function runTask({ taskName, execute, useCache }){ globalThis.__tasks.push(taskName); globalThis.__useCache.push(useCache); globalThis.__current = taskName; const provider = (await import('data:text/javascript,' + encodeURIComponent(${JSON.stringify("export const p = { name: 'gemini', chat: async (m, o) => ({ content: await globalThis.__chat(m, o) }) };")}))).p; return await execute(provider, {}); }`
+  'ai-router.js': `export async function runTask({ taskName, execute, useCache }){ globalThis.__tasks.push(taskName); globalThis.__useCache.push(useCache); globalThis.__current = taskName; const provider = (await import('data:text/javascript,' + encodeURIComponent(${JSON.stringify("export const p = { name: 'gemini', chat: async (m, o) => { const out = await globalThis.__chat(m, o); return typeof out === 'string' ? { content: out } : out; } };")}))).p; return await execute(provider, {}); }`
 };
 registerHooks({ resolve(spec, ctx, next) {
   const hit = Object.keys(stubs).find((k) => /(logger|ai-config|ai-router|providers\/index)\.js$/.test(spec) && spec.endsWith(k === 'index.js' ? 'providers/index.js' : k));
@@ -15,7 +15,7 @@ registerHooks({ resolve(spec, ctx, next) {
 } });
 
 process.env.SUPABASE_URL = 'https://sb.test'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc';
-const { askTutor, retrieve, REFUSAL } = await import('../services/rag/rag-service.js');
+const { askTutor, retrieve, REFUSAL, isWebSearchEnabled, setWebSearchEnabled, sanitizeWebAnswer, resetWebSettingsCache, WEB_DISCLAIMER } = await import('../services/rag/rag-service.js');
 
 /* ---------- Données ---------- */
 const COURS = [{ id: 'c1', doc_id: 'd1', title: 'Ionogramme', content: 'La natrémie normale est comprise entre 135 et 145 mmol/L. Une hyponatrémie correspond à une natrémie basse.', source_url: null }];
@@ -23,7 +23,7 @@ const INSOLATION = [{ id: 'i1', doc_id: 'd3', title: 'Urgences environnementales
 const topicRows = (text) => /zygomatique/i.test(text) ? [] : /insolation/i.test(text) ? INSOLATION : /natr/i.test(text) ? COURS : [];
 
 /* ---------- Faux réseau ---------- */
-let embedTexts_, rpcCalls, inserted, delays, failFts;
+let embedTexts_, rpcCalls, inserted, delays, failFts, webEnabled, settingsPatches, settingsError, chatCalls;
 const sleep = (ms, signal) => new Promise((ok, ko) => { if (!ms) return ok(); const t = setTimeout(ok, ms); signal?.addEventListener('abort', () => { clearTimeout(t); ko(Object.assign(new Error('aborted'), { name: 'AbortError' })); }); });
 globalThis.fetch = async (url, init = {}) => {
   url = String(url);
@@ -43,6 +43,10 @@ globalThis.fetch = async (url, init = {}) => {
     if (b.query_text === '__many__') return json(Array.from({ length: 8 }, (_, i) => ({ id: 'm' + i, title: 'Ionogramme', content: 'natrémie normale valeur ' + i, rank: 0.3 })));
     return json(topicRows(b.query_text).map((r) => ({ ...r, rank: 0.3 })));
   }
+  if (url.includes('ai_settings')) {
+    if (init.method === 'PATCH') { settingsPatches.push(JSON.parse(init.body)); return json(null, 204); }
+    return settingsError ? json({ message: 'column ai_settings.web_search_enabled does not exist' }, 400) : json([{ web_search_enabled: webEnabled }]);
+  }
   if (url.includes('unanswered_questions') && init.method === 'POST') { inserted.push(JSON.parse(init.body)); return json(null, 201); }
   if (url.includes('unanswered_questions')) return json([]);
   throw new Error('appel inattendu : ' + url);
@@ -52,7 +56,8 @@ const reset = () => {
   embedTexts_ = []; rpcCalls = []; inserted = []; delays = { embed: 0, vec: 0, fts: 0, llm: 0 }; failFts = false;
   globalThis.__tasks = []; globalThis.__useCache = [];
   globalThis.__chat = async () => 'Réponse [1].';
-  for (const k of ['RAG_EMBED_TIMEOUT_MS', 'RAG_LLM_TIMEOUT_MS', 'RAG_REWRITE_TIMEOUT_MS']) delete process.env[k];
+  webEnabled = false; settingsPatches = []; settingsError = false; chatCalls = []; resetWebSettingsCache();   // par défaut les tests historiques tournent SANS secours web
+  for (const k of ['RAG_EMBED_TIMEOUT_MS', 'RAG_LLM_TIMEOUT_MS', 'RAG_REWRITE_TIMEOUT_MS', 'RAG_WEB_PER_USER_DAY', 'WEB_FALLBACK']) delete process.env[k];
 };
 const sqlCalls = (fn) => rpcCalls.filter((c) => c.fn === fn);
 let n = 0; const t = async (name, fn) => { reset(); await fn(); n++; console.log('✓', name); };
@@ -171,5 +176,65 @@ await t('« Rafraîchir » → le cache serveur de la réponse est ignoré (useC
 await t('réponse enrichie de timings {rewrite_ms, search_ms, llm_ms, total_ms}', async () => {
   const r = await askTutor({ question: 'natrémie normale ?', userId: 'u1' });
   for (const k of ['rewrite_ms', 'search_ms', 'llm_ms', 'total_ms']) assert.ok(Number.isFinite(r.timings[k]), k);
+});
+
+/* ================= RECHERCHE WEB DE SECOURS ================= */
+const WEBSRC = { sources: [{ url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc', title: 'wikipedia.org' }], queries: ['capitale Côte d’Ivoire'] };
+const webChat = (content, grounding = WEBSRC, courseAnswer = 'Réponse [1].') => async (m, o) => { chatCalls.push({ m, o }); return o && o.googleSearch ? { content, grounding } : courseAnswer; };
+const CI = 'Selon internet, la capitale politique de la Côte d’Ivoire est Yamoussoukro (https://fr.wikipedia.org/wiki/Yamoussoukro) ; Abidjan en est la capitale économique. Voir aussi https://faux-site.example/page.';
+
+await t('WEB : « Quelle est la capitale de la Côte d’Ivoire ? » (pas dans les cours) → recherche Google, réponse + sources, marquée EXTERNE', async () => {
+  webEnabled = true; globalThis.__chat = webChat(CI);
+  const r = await askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: 'w1' });
+  assert.equal(r.origin, 'web'); assert.equal(r.mode, 'web'); assert.equal(r.refused, false); assert.deepEqual(globalThis.__tasks, ['rag_web']);
+  assert.equal(r.web_sources.length, 1); assert.match(r.web_sources[0].url, /^https:\/\/vertexaisearch/); assert.equal(r.web_sources[0].title, 'wikipedia.org');
+  assert.match(r.answer, /Yamoussoukro/); assert.ok(r.answer.includes('https://fr.wikipedia.org/wiki/Yamoussoukro'));       // URL cohérente avec une source réelle : gardée
+  assert.ok(!r.answer.includes('faux-site'));                                                                              // URL inventée : retirée
+  assert.equal(chatCalls[0].o.googleSearch, true);                                                                         // outil Google Search activé
+  assert.match(chatCalls[0].m[0].content, /L'information n'a pas été trouvée dans les cours officiels de Révisio\. Utilise la recherche Google pour trouver une réponse fiable\. Tu dois citer tes sources web \(URL\) dans ta réponse\. Précise bien à l'utilisateur que cette information provient d'internet et non des cours officiels\./);
+  assert.equal(inserted.length, 1);                                                                                         // l'admin voit que le cours manque
+});
+await t('WEB : PRIORITÉ AUX COURS — si les cours répondent, la recherche web n’est JAMAIS lancée', async () => {
+  webEnabled = true; globalThis.__chat = webChat(CI, WEBSRC, 'La natrémie normale est de 135 à 145 mmol/L [1].');
+  const r = await askTutor({ question: 'Quelle est la natrémie normale ?', userId: 'w2' });
+  assert.equal(r.origin, 'course'); assert.deepEqual(globalThis.__tasks, ['rag_tutor']); assert.ok(chatCalls.every((c) => !c.o.googleSearch)); assert.equal(r.web_sources, undefined);
+});
+await t('WEB : cours trouvés mais l’IA conclut « pas dans les extraits » → secours web', async () => {
+  webEnabled = true; globalThis.__chat = webChat(CI, WEBSRC, REFUSAL);
+  const r = await askTutor({ question: 'natrémie normale ?', userId: 'w3' });
+  assert.deepEqual(globalThis.__tasks, ['rag_tutor', 'rag_web']); assert.equal(r.origin, 'web');
+});
+await t('WEB : le modèle oublie de dire que ça vient d’internet → mention ajoutée par le serveur', async () => {
+  webEnabled = true; globalThis.__chat = webChat('Yamoussoukro est la capitale politique de la Côte d’Ivoire.');
+  const r = await askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: 'w4' }); assert.ok(r.answer.startsWith(WEB_DISCLAIMER));
+});
+await t('WEB : refus exact si la recherche web échoue aussi (aucune source / refus du modèle / panne / délai)', async () => {
+  webEnabled = true; const ask = (u) => askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: u });
+  globalThis.__chat = webChat(CI, { sources: [], queries: [] }); let r = await ask('w5a'); assert.equal(r.answer, REFUSAL); assert.equal(r.refused, true);      // réponse sans source vérifiable : rejetée
+  globalThis.__chat = webChat(CI, null); r = await ask('w5b'); assert.equal(r.refused, true);
+  globalThis.__chat = webChat(REFUSAL); r = await ask('w5c'); assert.equal(r.refused, true);                                                                      // le modèle ne trouve rien
+  globalThis.__chat = async (m, o) => { if (o && o.googleSearch) throw new Error('503 indisponible'); return 'x'; }; r = await ask('w5d'); assert.equal(r.answer, REFUSAL);   // panne : pas d'erreur visible
+  process.env.RAG_WEB_TIMEOUT_MS = '200'; globalThis.__chat = async (m, o) => (o && o.googleSearch ? new Promise(() => {}) : 'x');
+  const t0 = Date.now(); r = await ask('w5e'); delete process.env.RAG_WEB_TIMEOUT_MS; assert.equal(r.refused, true); assert.ok(Date.now() - t0 < 1500);
+});
+await t('WEB : désactivé (réglage admin ou WEB_FALLBACK=off) → refus immédiat, Gemini non appelé', async () => {
+  webEnabled = false; globalThis.__chat = webChat(CI);
+  let r = await askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: 'w6' }); assert.equal(r.answer, REFUSAL); assert.deepEqual(globalThis.__tasks, []);
+  webEnabled = true; resetWebSettingsCache(); process.env.WEB_FALLBACK = 'off';
+  r = await askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: 'w6' }); assert.equal(r.refused, true); assert.deepEqual(globalThis.__tasks, []);
+});
+await t('WEB : colonne de réglage absente (SQL pas exécuté) → actif par défaut', async () => { settingsError = true; assert.equal(await isWebSearchEnabled(), true); });
+await t('WEB : interrupteur admin → PATCH ai_settings.web_search_enabled', async () => {
+  await setWebSearchEnabled(false); assert.deepEqual(settingsPatches, [{ web_search_enabled: false }]); assert.equal(await isWebSearchEnabled(), false);
+});
+await t('WEB : plafond par utilisateur et par jour → au-delà, refus sans appel', async () => {
+  webEnabled = true; process.env.RAG_WEB_PER_USER_DAY = '1'; globalThis.__chat = webChat(CI);
+  const a = await askTutor({ question: 'Quelle est la capitale de la Côte d’Ivoire ?', userId: 'cap1' }), b = await askTutor({ question: 'Quelle est la capitale du Ghana ?', userId: 'cap1' });
+  assert.equal(a.origin, 'web'); assert.equal(b.refused, true); assert.equal(globalThis.__tasks.filter((x) => x === 'rag_web').length, 1);
+});
+await t('WEB : assainissement des URL (garde les sites réellement consultés, retire le reste)', async () => {
+  const src = [{ url: 'https://vertexaisearch.cloud.google.com/x', title: 'who.int' }, { url: 'https://vertexaisearch.cloud.google.com/y', title: 'wikipedia.org' }];
+  assert.equal(sanitizeWebAnswer('Voir https://www.who.int/fr/news. Et (https://evil.example/a) puis https://fr.wikipedia.org/wiki/X.', src), 'Voir https://www.who.int/fr/news. Et puis https://fr.wikipedia.org/wiki/X.');
+  assert.equal(sanitizeWebAnswer('Aucune URL ici.', src), 'Aucune URL ici.');
 });
 console.log(n + ' tests de flux OK');

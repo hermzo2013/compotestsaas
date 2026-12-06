@@ -53,6 +53,11 @@
       '.rv-tutor-m.u{align-self:flex-end;background:#059669;color:#fff}' +
       '.rv-tutor-m.a{align-self:flex-start;background:rgba(128,128,128,.14)}' +
       '.rv-tutor-m.refused{border:1px solid #F59E0B}' +
+      '.rv-tutor-m.web{border:1px solid #2563EB}' +
+      '.rv-tutor-badge-web{display:inline-block;margin-bottom:8px;padding:3px 10px;border-radius:999px;background:#DBEAFE;color:#1E3A8A;font-size:12px;font-weight:800}' +
+      'html.dark .rv-tutor-badge-web{background:rgba(96,165,250,.22);color:#BFDBFE}' +
+      '.rv-tutor-src.web a{word-break:break-all}' +
+      '.rv-kb-web{display:flex;gap:8px;align-items:flex-start;margin:10px 0;padding:10px;border:1px solid var(--line,#CBD5E1);border-radius:10px;cursor:pointer}' +
       '.rv-tutor-note{margin-top:8px;font-size:12px;color:var(--rv-sub,#6B7280)}' +
       '.rv-tutor-refresh{margin-left:6px;min-height:32px;padding:2px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-size:12px;cursor:pointer}' +
       '.rv-tutor-m.thinking{font-style:italic;animation:rvTutorPulse 1.2s ease-in-out infinite}' +
@@ -75,7 +80,7 @@
   /* ====================== 1) COMMUNAUTÉ ====================== */
   var HISTORY_MAX = 3;                       // derniers échanges gardés en mémoire et renvoyés avec chaque question
   var chat = { busy: false, history: [] };   // history : [{ q: question de l'étudiant, a: réponse de l'assistant }]
-  var PHASE = { thinking: 'L\u2019assistant réfléchit...', searching: 'Recherche dans les cours...', writing: 'L\u2019assistant écrit...' };
+  var PHASE = { thinking: 'L\u2019assistant réfléchit...', searching: 'Recherche dans les cours...', writing: 'L\u2019assistant écrit...', searching_web: 'Pas dans les cours : recherche sur le web...' };
   var ASK_TIMEOUT_MS = 70000;                // au-delà, message clair au lieu d'une attente sans fin
 
   /* Mémorise un échange réussi. On ignore les refus et les politesses : ils n'apprennent rien sur le sujet en cours
@@ -94,6 +99,8 @@
      renverrait la réponse sur un tout autre sujet.
      On ne met JAMAIS en cache : les refus (le cours peut être ajouté ensuite), les politesses. Durée de vie : 24 h. Bouton « Rafraîchir la réponse » pour forcer. */
   var CACHE_KEY = 'revisio_tutor_cache_v1', CACHE_MAX = 20, CACHE_TTL_MS = 24 * 3600 * 1000, SIM_MIN = 0.85;
+  var WEB_TTL_MS = 2 * 3600 * 1000;          // une réponse WEB périme vite : l'admin peut ajouter le cours entre-temps (les cours reprennent alors la priorité)
+  function ttlOf(e) { return e && e.o === 'web' ? WEB_TTL_MS : CACHE_TTL_MS; }
   var STOPWORDS = {}; ('alors aussi avec cela cette ceci chez comme dans donc elle elles entre est etre fait faire leur leurs mais meme nous pour pourquoi quel quelle quelles quels quoi sans sont sous sur tout tous tres une des les qui que quand comment dont ainsi peut peuvent plus moins vers explique expliquer expliquez dis moi donne donner definis definir definition parle parler cours sujet question reponse repondre veux voudrais peux pouvez savoir sais connais ils ces mon ton ses mes tes notre votre vos nos par aux du de la le un en et ou au se sa si ne pas non oui bien')
     .split(' ').forEach(function (w) { STOPWORDS[w] = 1; });
   var FOLLOW_REF = /\b(?:il|elle|ils|elles|ca|cela|ceci|celui|celle|ceux|celles|son|sa|ses|leur|leurs|cette|cet|ces|dernier|derniere|meme|precedent|precedente|ensuite|plus de details|davantage|detaille|developpe|exemple|exemples|resume)\b/;
@@ -128,7 +135,7 @@
     var list = cacheLoad();
     for (var i = 0; i < list.length; i++) {
       var e = list[i];
-      if (!e || now - e.t > CACHE_TTL_MS || e.c !== ctx || !Array.isArray(e.s)) continue;
+      if (!e || now - e.t > ttlOf(e) || e.c !== ctx || !Array.isArray(e.s)) continue;
       if (jaccard(st, e.s) >= SIM_MIN) return e;
     }
     return null;
@@ -137,16 +144,19 @@
     if (!r || r.refused || r.mode === 'conversation' || !r.answer) return;
     var st = keyStems(q); if (!st.length) return;
     var ctx = ctxOf(q, hist), now = Date.now();
-    var list = cacheLoad().filter(function (e) { return e && now - e.t <= CACHE_TTL_MS && !(e.c === ctx && jaccard(st, e.s || []) >= SIM_MIN); });
-    list.unshift({ s: st, c: ctx, q: q, a: r.answer, src: r.sources || [], t: now });
+    var list = cacheLoad().filter(function (e) { return e && now - e.t <= ttlOf(e) && !(e.c === ctx && jaccard(st, e.s || []) >= SIM_MIN); });
+    list.unshift({ s: st, c: ctx, q: q, a: r.answer, src: r.sources || [], o: r.origin === 'web' ? 'web' : 'course', w: r.origin === 'web' ? (r.web_sources || []) : [], t: now });
     cacheSave(list.slice(0, CACHE_MAX));
   }
 
   function addMsg(kind, text, extra) {
     var list = $('rvTutorMsgs'); if (!list) return null;
-    var m = document.createElement('div'); m.className = 'rv-tutor-m ' + kind + (extra && extra.refused ? ' refused' : '') + (extra && extra.thinking ? ' thinking' : '');
+    var m = document.createElement('div'); m.className = 'rv-tutor-m ' + kind + (extra && extra.refused ? ' refused' : '') + (extra && extra.thinking ? ' thinking' : '') + (extra && extra.isWeb ? ' web' : '');
     if (extra && extra.thinking) m.setAttribute('role', 'status');
-    m.textContent = text;                                   // textContent : jamais de HTML injecté
+    if (extra && extra.isWeb) {                             // réponse issue d'internet : badge bien visible AVANT le texte
+      var badge = document.createElement('div'); badge.className = 'rv-tutor-badge-web'; badge.textContent = '🌐 Source externe (hors cours)';
+      m.appendChild(badge); m.appendChild(document.createTextNode(text));
+    } else m.textContent = text;                            // textContent : jamais de HTML injecté
     if (extra && extra.sources && extra.sources.length) {
       var s = document.createElement('div'); s.className = 'rv-tutor-src';
       s.appendChild(document.createTextNode('📚 Source' + (extra.sources.length > 1 ? 's' : '') + ' : '));
@@ -158,6 +168,19 @@
         } else s.appendChild(document.createTextNode(label));
       });
       m.appendChild(s);
+    }
+    if (extra && extra.isWeb) {                             // liens des sources web (fournis par la recherche Google, pour que l'étudiant puisse vérifier)
+      var w = document.createElement('div'); w.className = 'rv-tutor-src web';
+      var links = (extra.web || []).filter(function (x) { return x && /^https:\/\//i.test(x.url || ''); });
+      if (links.length) {
+        w.appendChild(document.createTextNode('🌐 Source' + (links.length > 1 ? 's' : '') + ' web : '));
+        links.forEach(function (x, i) {
+          if (i) w.appendChild(document.createTextNode(' · '));
+          var a = document.createElement('a'); a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = '[' + (i + 1) + '] ' + (x.title || 'source'); w.appendChild(a);
+        });
+      }
+      var wn = document.createElement('div'); wn.className = 'rv-tutor-note'; wn.textContent = '⚠️ Cette réponse ne vient pas des cours officiels : vérifie les sources avant de t\u2019y fier.';
+      w.appendChild(wn); m.appendChild(w);
     }
     if (extra && extra.cached) {                            // réponse servie depuis l'appareil : on le dit, et on permet de forcer une nouvelle recherche
       var n = document.createElement('div'); n.className = 'rv-tutor-note';
@@ -222,7 +245,7 @@
   }
 
   function renderAnswer(q, hist, r, cached) {
-    return addMsg('a', r.answer, { sources: r.sources, refused: r.refused, cached: cached ? { q: q, hist: hist } : null });
+    return addMsg('a', r.answer, { sources: r.sources, refused: r.refused, isWeb: r.origin === 'web', web: r.web_sources || [], cached: cached ? { q: q, hist: hist } : null });
   }
 
   async function ask(q, opt) {
@@ -230,7 +253,7 @@
     var hist = opt.history || chat.history.slice(-HISTORY_MAX);          // historique AVANT l'échange en cours
     if (!opt.refresh) {
       var hit = cacheLookup(q, hist);
-      if (hit) { rememberExchange(q, { answer: hit.a, refused: false, mode: 'cache' }); renderAnswer(q, hist, { answer: hit.a, sources: hit.src, refused: false }, true); return; }   // instantané : aucun appel serveur
+      if (hit) { rememberExchange(q, { answer: hit.a, refused: false, mode: 'cache' }); renderAnswer(q, hist, { answer: hit.a, sources: hit.src, refused: false, origin: hit.o, web_sources: hit.w }, true); return; }   // instantané : aucun appel serveur
     }
     var wait = addMsg('a', PHASE.thinking, { thinking: true });
     try {
@@ -374,6 +397,7 @@
     sec.innerHTML =
       '<h3 style="margin:0">📚 Base de cours de l\u2019assistant</h3>' +
       '<p style="font-size:13px;color:var(--muted)">L\u2019assistant ne répond qu\u2019à partir de ces documents. Envoie un PDF (avec texte sélectionnable) ou un fichier TXT.</p>' +
+      '<label class="rv-kb-web"><input type="checkbox" id="kbWeb" checked> <span>🌐 <b>Recherche web de secours</b> : quand les cours n\u2019ont pas la réponse, l\u2019assistant cherche sur Google et l\u2019indique comme « Source externe ».</span></label><div id="kbWebMsg" class="rv-kb-msg" role="status"></div>' +
       '<label>Titre du cours<input type="text" id="kbTitle" maxlength="200" placeholder="Ex. Anatomie — Le cœur"></label>' +
       '<label>Lien du document d\u2019origine (facultatif)<input type="url" id="kbUrl" maxlength="500" placeholder="https://…"></label>' +
       '<input type="file" id="kbFile" accept=".pdf,.txt,.md,application/pdf,text/plain"> ' +
@@ -392,6 +416,7 @@
     });
     $('kbAdd').addEventListener('click', addDocument);
     sec.addEventListener('click', onKbClick);
+    sec.addEventListener('change', onKbChange);
   }
 
   function kbMsg(t, bad) { var m = $('kbMsg'); if (m) { m.textContent = t; m.style.color = bad ? 'var(--red,#DC2626)' : 'inherit'; } }
@@ -420,6 +445,7 @@
   }
 
   async function refreshKb() {
+    loadWebSetting();
     try {
       var d = await api('/api/admin/kb/docs'), docs = d.docs || [];
       $('kbCount').textContent = docs.length;
@@ -439,6 +465,19 @@
     } catch (e) { /* la liste des documents a déjà affiché l'erreur */ }
   }
 
+  async function loadWebSetting() {
+    var cb = $('kbWeb'); if (!cb) return;
+    try { var r = await api('/api/admin/kb/web-search'); cb.checked = r.enabled !== false; } catch (e) { /* on garde l'état affiché */ }
+  }
+  async function onKbChange(e) {
+    if (!e.target || e.target.id !== 'kbWeb') return;
+    var cb = e.target, msg = $('kbWebMsg'), want = cb.checked;
+    try {
+      await api('/api/admin/kb/web-search', { method: 'PUT', body: { enabled: want } });
+      if (msg) { msg.style.color = 'inherit'; msg.textContent = want ? '✅ Recherche web de secours activée.' : '⛔ Recherche web de secours désactivée : l\u2019assistant ne répondra qu\u2019à partir des cours.'; }
+    } catch (err) { cb.checked = !want; if (msg) { msg.style.color = 'var(--red,#DC2626)'; msg.textContent = '⚠️ ' + err.message; } }
+  }
+
   async function onKbClick(e) {
     var del = e.target.closest('[data-kb-del]'), done = e.target.closest('[data-kb-done]'), uq = e.target.closest('[data-kb-uqdel]');
     try {
@@ -453,5 +492,5 @@
   /* ====================== Démarrage ====================== */
   function init() { injectCommunityButton(); buildAdminTab(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText, _chat: chat, _remember: rememberExchange, _cache: { lookup: cacheLookup, store: cacheStore, stems: keyStems }, _askServer: askServer };
+  window.AiTutor = { open: openChat, refreshKb: refreshKb, _chunk: splitParts, _pageToText: pageToText, _chat: chat, _remember: rememberExchange, _cache: { lookup: cacheLookup, store: cacheStore, stems: keyStems }, _askServer: askServer, _renderAnswer: renderAnswer };
 })();
