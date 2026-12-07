@@ -42,9 +42,10 @@
   function applyUserFilter() {
     var q = ($('adminUserSearch') && $('adminUserSearch').value || '').trim().toLowerCase();
     var onlyBanned = !!($('adminUserBannedOnly') && $('adminUserBannedOnly').checked);
+    var onlyPending = !!($('adminUserPendingOnly') && $('adminUserPendingOnly').checked);
     var rows = document.querySelectorAll('#adminUsersList tbody tr'), shown = 0;
     rows.forEach(function (tr) {
-      var ok = (!q || (tr.getAttribute('data-search') || '').indexOf(q) !== -1) && (!onlyBanned || tr.getAttribute('data-banned') === '1');
+      var ok = (!q || (tr.getAttribute('data-search') || '').indexOf(q) !== -1) && (!onlyBanned || tr.getAttribute('data-banned') === '1') && (!onlyPending || tr.getAttribute('data-pending') === '1');
       tr.style.display = ok ? '' : 'none';
       if (ok) shown++;
     });

@@ -4350,7 +4350,7 @@ async function loadAdminUsers() {
     const roleSelect = $('roleUserId');
     roleSelect.innerHTML = `<option value="">-- Sélectionner un utilisateur --</option>` + data.users.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.email)}) ${u.isAdmin ? '👑' : ''}</option>`).join('');
     $('adminUsersList').innerHTML = `<table class="admin-table"><thead><tr><th>Nom</th><th>Email</th><th>Statut</th><th>Rôle</th><th>Code</th></tr></thead><tbody>
-      ${data.users.map(u => `<tr data-search="${esc((u.name + ' ' + u.email).toLowerCase())}" data-banned="${u.banned ? 1 : 0}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.banned ? '<span style="color:var(--red)">Désactivé</span>' : '<span style="color:var(--green)">Actif</span>'}</td><td>${u.isAdmin ? '<span class="badge-admin">ADMIN</span>' : 'Utilisateur'}</td><td><button type="button" class="btn-icon" data-edit-code="${u.id}" data-name="${esc(u.name)}" title="Générer un code de modification (5 min)">🔑 Code</button></td></tr>`).join('')}
+      ${data.users.map(u => `<tr data-search="${esc((u.name + ' ' + u.email).toLowerCase())}" data-banned="${u.banned ? 1 : 0}" data-pending="${u.pending ? 1 : 0}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${u.banned ? '<span style="color:var(--red)">Désactivé</span>' : '<span style="color:var(--green)">Actif</span>'}${u.pending ? ' <span class="badge-pending">En attente</span>' : ''}</td><td>${u.isAdmin ? '<span class="badge-admin">ADMIN</span>' : 'Utilisateur'}</td><td><button type="button" class="btn-icon" data-edit-code="${u.id}" data-name="${esc(u.name)}" title="Générer un code de modification (5 min)">🔑 Code</button></td></tr>`).join('')}
     </tbody></table>`;
     if (window.AdminExtras) window.AdminExtras.applyUserFilter();
     loadAdminMessages();
@@ -6151,6 +6151,7 @@ $('scoreHomeBtn').addEventListener('click', () => closeExamView());
 <script src="/download-android.js" defer></script>
 <script src="/pagination.js" defer></script>
 <script src="/icons.js" defer></script>
+<script src="/first-login.js" defer></script>
 <script src="/mobile-ux.js" defer></script>
 <script src="/ai-tutor.js" defer></script>
 <script src="/profile.js" defer></script>

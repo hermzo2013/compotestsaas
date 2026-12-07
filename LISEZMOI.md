@@ -169,3 +169,46 @@ Inactif : icône + texte gris. Actif : icône + texte verts (`var(--blue-btn)`, 
 
 ## À faire
 Redéployer (APP_VERSION change : les anciens fichiers sont purgés). Test : `node tests/modules-simple.test.mjs` (22) et, avec Playwright installé, `node tests/icons-browser.test.mjs` (10).
+
+---
+# Mise à jour 7 — Première connexion avec le mot de passe par défaut (123456)
+
+## ⚠️ À lire avant de déployer : ce que cette fonction change pour la sécurité
+Avant : seul un matricule de la liste pouvait s'inscrire. Maintenant : **n'importe qui, n'importe quel matricule, avec un mot de passe public (123456)**. La liste des autorisés ne filtre plus rien.
+- **Usurpation de matricule** : un inconnu peut créer le compte d'un camarade avant lui et choisir son mot de passe ; l'étudiant légitime verra « Mot de passe incorrect ». Tant qu'un compte « En attente » n'est pas complété, **n'importe qui connaissant le matricule peut le prendre** (le mot de passe est public).
+- **Accès au contenu et aux quotas IA** (Gemini, recherche web) ouverts à tout internaute.
+- **Messages précis demandés** (« compte inexistant » / « mot de passe incorrect ») = on peut deviner quels matricules ont un compte.
+Mesures incluses : création faite par le **serveur** (jamais depuis le navigateur), limites par IP (minute et heure) et plafond quotidien de créations, **interrupteur d'urgence `OPEN_REGISTRATION=off`**, liste admin des comptes « En attente » avec suppression.
+Recommandé : activer l'inscription seulement pendant la rentrée puis la couper (`OPEN_REGISTRATION=off`), purger régulièrement les comptes « En attente », ou pré-charger la vraie liste des matricules.
+
+## Ce qui est « obligatoire » et où c'est imposé
+- Modale (#onboardingModal) : interface seulement.
+- **Serveur** : `app_metadata.must_onboard` (que seul le serveur écrit) → toute l'API répond `403 ONBOARDING_REQUIRED` sauf `/api/auth/complete-onboarding`. Le mot de passe « 123456 » est refusé et changé **par le serveur** (une règle écrite seulement dans la modale se contourne en une ligne dans la console).
+- Limite honnête : les lectures faites directement sur Supabase par le navigateur ne sont pas bloquées (elles dépendent des règles RLS, que ce chantier ne modifie pas).
+
+## Fichiers
+| Fichier | Rôle |
+|---|---|
+| services/first-login.js (nouveau) | création du compte, ajout aux autorisés, validation de l'onboarding, liste admin |
+| routes/first-login.routes.js (nouveau) | `POST /api/auth/default-account`, `POST /api/auth/account-status` (publiques, limitées), `POST /api/auth/complete-onboarding`, `GET /api/admin/authorized-matricules` |
+| first-login.js (nouveau, client) | interception de la connexion, modale d'onboarding, outils admin |
+| server.js | montage des routes, **verrou d'onboarding** dans `authenticate`, `pending` dans la liste des utilisateurs |
+| index.html | +1 balise script, +2 insertions dans le gabarit du tableau des utilisateurs (`data-pending`, badge) : 337 715 → 338 008 octets au total depuis le début des mises à jour |
+| admin-extras.js | filtre « comptes en attente » |
+| supabase-open-registration.sql | table `authorized_matricules` (si absente) + fonction `rv_account_exists` |
+| tests/ | first-login.test.mjs (15), first-login-browser.test.mjs (22, Chromium) |
+
+## À faire
+1. Exécuter `supabase-open-registration.sql`.
+2. **Ta table de matricules existante** : le dépôt ne contient pas ton déclencheur « matricule non autorisé ». Si ta liste porte un autre nom ou une autre colonne : `MATRICULES_TABLE=...` et `MATRICULES_COLUMN=...` dans l'environnement du serveur. Le matricule est ajouté AVANT la création du compte, donc le déclencheur existant l'accepte.
+3. **Réglage Supabase** : Authentication > Providers > Email : désactiver « Prevent use of leaked passwords » (le mot de passe 123456 est connu des listes de mots de passe compromis et serait refusé) et garder la longueur minimale à 6.
+4. Variables facultatives : `OPEN_REGISTRATION` (on/off), `OPEN_REG_DAILY_MAX` (500), `OPEN_REG_PER_IP_HOUR` (80 : une école entière peut partager une IP).
+5. Redéployer. Test : `node tests/first-login.test.mjs` et `node tests/first-login-browser.test.mjs`.
+
+## Test manuel demandé
+1. Matricule neuf + 123456 → modale. 2. Remplir (123456 refusé) → Valider. 3. Reconnexion : 123456 refusé, nouveau mot de passe accepté.
+4. Vérifier la liste : `select * from public.authorized_matricules order by added_at desc limit 20;` (ou Admin > Utilisateurs : « 📋 Matricules autorisés : N »).
+5. Admin > Utilisateurs : badge « En attente », filtre, bouton Supprimer.
+
+## Non vérifié (pas d'accès à ton Supabase)
+Les tests utilisent un Supabase simulé. Non testé en conditions réelles : ton déclencheur de liste, la politique de mots de passe de ton projet, le renouvellement de session après changement de mot de passe côté serveur, l'APK.

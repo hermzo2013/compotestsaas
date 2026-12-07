@@ -21,6 +21,7 @@ import { createAiRouter } from './routes/ai.routes.js';
 import { createProfileCodesRouter } from './routes/profile-codes.routes.js';
 import { createPdfTempRouters } from './routes/pdf-temp.routes.js';   // Module 2 : PDF → URL temporaire pour l'APK
 import { startKeepAlive } from './services/keepalive.js';               // Optimisation 6 : évite la mise en veille de Render
+import { createFirstLoginRouters } from './routes/first-login.routes.js';   // Première connexion : mot de passe par défaut + onboarding
 import { createRagRouter } from './routes/rag.routes.js';               // Module 1 : assistant « cours uniquement »
 import { ai } from './services/ai/index.js';
 
@@ -216,7 +217,7 @@ const PUBLIC_FILES = new Set([
   'favicon.png', 'favicon.ico', 'site.png', 'og-image.png', 'Revisio.apk',
   'a11y.js', 'admin-extras.js', 'community-voice.js', 'consent.js', 'dark-mode.js', 'download-android.js',
   'global-search.js', 'pdf-export.js', 'progress.js', 'push-client.js', 'question-comments.js',
-  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'library-extra.js', 'course-download.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js', 'ai-tutor.js', 'icons.js'
+  'resume-quiz.js', 'ui-extras.js', 'mobile-ux.css', 'mobile-ux.js', 'profile.js', 'community-page.js', 'photos.js', 'library-extra.js', 'course-download.js', 'pagination.js', 'table-quiz.js', 'html-quiz-parser.js', 'quiz-player.js', 'ai-tutor.js', 'icons.js', 'first-login.js'
 ]);
 const PUBLIC_DIRS = ['icons/', 'public/'];
 function isPublicAsset(reqPath) {
@@ -298,7 +299,11 @@ async function authenticate(req, res, next) {
     const user = await response.json();
     const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
     const isAdmin = user.app_metadata?.is_admin === true || user.app_metadata?.role === 'admin' || Boolean(adminEmail && user.email?.toLowerCase() === adminEmail);
-    req.user = { id: user.id, email: user.email, isAdmin };
+    const mustOnboard = user.app_metadata?.must_onboard === true;   // posé par le serveur à la création du compte ; non modifiable par l'utilisateur
+    req.user = { id: user.id, email: user.email, isAdmin, mustOnboard };
+    if (mustOnboard && !isAdmin && !/^\/api\/auth\/complete-onboarding\/?$/.test(String(req.originalUrl || '').split('?')[0])) {
+      return res.status(403).json({ code: 'ONBOARDING_REQUIRED', error: 'Complète ton profil pour continuer.' });
+    }
     next();
   } catch (e) {
     logger.error({ err: e.message }, 'erreur de vérification du jeton');
@@ -417,8 +422,13 @@ app.post('/api/admin/settings/reminders', async (req, res, next) => {
 const pdfTemp = createPdfTempRouters({ limiter });
 app.use(pdfTemp.publicRouter);
 
+// Première connexion : ces 2 routes sont PUBLIQUES (l'utilisateur n'a pas encore de session) ; elles sont limitées par IP et par un plafond quotidien.
+const firstLogin = createFirstLoginRouters({ limiter, requireAdmin, logger });
+app.use('/api', firstLogin.publicRouter);
+
 app.use('/api', authenticate);
 app.use('/api', pdfTemp.apiRouter);   // POST /api/pdf-temp (connecté)
+app.use('/api', firstLogin.apiRouter);   // POST /api/auth/complete-onboarding + GET /api/admin/authorized-matricules
 app.use('/api/generate-post-test', generateUserLimiter);
 app.use('/api/admin/users', adminUsersLimiter, adminUsersWriteLimiter);
 
@@ -458,6 +468,8 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
       id: u.id, email: u.email, created_at: u.created_at,
       banned: u.banned_until && new Date(u.banned_until) > new Date(),
       name: u.user_metadata?.full_name || u.email.split('@')[0],
+      pending: u.app_metadata?.must_onboard === true || u.user_metadata?.is_first_login === true,   // compte créé avec 123456, profil pas encore complété
+      matricule: u.app_metadata?.matricule || u.user_metadata?.matricule || '',
       isAdmin: u.app_metadata?.is_admin === true || u.app_metadata?.role === 'admin'
     }));
     res.json({ users });
